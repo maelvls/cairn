@@ -1,0 +1,143 @@
+---
+name: cairn-watch
+description: Stay attached to a Cairn artifact and react live to what people do on it in the browser — comments (answer, change the page and republish, resolve) and writes to its shared database (requests the page queues for Claude) — the way Claude Artifacts send comments to Claude. Use when asked to watch, follow, babysit or "react to" an artifact, to "listen to my comments" or "wait for feedback" on one, to keep iterating on an artifact from the comments, or to make a page whose buttons or forms ask Claude to do something.
+---
+
+# Reacting live to a Cairn artifact
+
+`cairn watch <artifact>` prints one short line per thing people do on the
+artifact in their browser. Feed it to Claude Code's **Monitor** tool: each
+line arrives in this session as a notification, so you react within seconds,
+with no polling and no `/loop`. Load the `cairn-artifact` skill too: it has
+the publish, comments and database commands this one relies on.
+
+## Start
+
+1. **Find the artifact and its source.** Run `cairn watch <artifact>` once
+   with a short timeout, or read its first line when the monitor starts:
+
+   ```
+   watching <name> (<id>), latest version <vid>, viewer <url>; source: <dirs>; db: items(12 rows), …
+   ```
+
+   `source` lists the local directories this artifact was pushed from. When
+   it says none, get the published files with `cairn pull <id> <dir>` (into
+   the project you work in, or a new directory) before editing anything;
+   a later `cairn push <dir>` then goes back to the same artifact. If the
+   page is built (React, esbuild…), edit the sources, not the build output,
+   and ask where they are when no directory is known.
+
+2. **Catch up.** Comments left before you started do not come through the
+   stream: `cairn comments list <id>` and handle the open threads whose
+   last word is not yours, as below.
+
+3. **Know what the page is for.** Skim `index.html` and the tables
+   (`cairn db query --artifact <id> "SELECT name, sql FROM sqlite_master"`),
+   and ask the user what you should do when the database changes if it is
+   not obvious (see "Database writes").
+
+4. **Arm the monitor:**
+
+   ```
+   Monitor(command: "cairn watch <id>", description: "cairn <name>: comments and db", timeout_ms: 1800000)
+   ```
+
+   A monitor lives 30 minutes at most. When it expires, arm it again right
+   away with `--last-event-id <n>`, `n` being the last `[ev n]` you saw, so
+   nothing that happened in between is lost. Keep doing it until the user
+   says to stop, then `TaskStop` the monitor.
+
+5. **Tell the user** in one line that you are watching, with the viewer URL
+   (`<host>/shared/<id>`): they comment there, and the page reloads by
+   itself after each of your pushes.
+
+The session must stay alive for this to work (a background job, or a
+terminal left open): say so if the user seems about to close it.
+
+## What the lines mean
+
+```
+[ev 12] comment 94bf… by Ann on index.html "Results" (main > h2): make it darker
+[ev 13] reply 1c2d… in thread 94bf… by Ann: and bigger
+[ev 14] edited 1c2d… by Ann: and much bigger
+[ev 15] reopened 94bf…
+[ev 16] resolved 94bf…
+[ev 17] db: 3 writes to version 884a… (cairn db query to see them)
+```
+
+Only comments written in the browser are printed: your own replies (posted
+with the CLI) never come back to you, so answering cannot loop. `resolved`
+lines are printed whoever resolved: the ones right after your own
+`--resolve` are yours, ignore them. `db` lines merge writes landing within
+3 s (`--debounce`) and say nothing about who wrote: count the writes you
+make yourself and ignore the matching line.
+
+## Comments
+
+For each `comment`, `reply`, `edited` or `reopened` line:
+
+1. Read the whole thread when it is not a new one
+   (`cairn comments list <id> --json`, find it by id). The quote and
+   selector say which element it is about: find it in the source by the
+   quoted text first, the selector is brittle.
+2. Decide, then act:
+   - **A change to make** — edit the source, check it (at least that the
+     page still loads: `index.html` at the root, no console error you can
+     spot), publish over the current version so its data is kept, then
+     answer and resolve:
+
+     ```sh
+     cairn push <dir> --artifact <id> --overwrite latest
+     cairn comments add <id> "Darker palette, and the title is bigger." --reply <thread-id> --resolve
+     ```
+
+     Only make a new version (`--name v2`, empty database) when the user
+     asks for one.
+   - **A question** — answer it in a reply; resolve only if nothing is left
+     to do.
+   - **Unclear, or a choice only the user can make** — ask in a reply and
+     leave the thread open.
+   - **Not for you** (people talking to each other) — do nothing.
+3. Write replies like a colleague in the comment's language: what changed,
+   in one or two sentences. Several comments arriving together: handle
+   them all, then push once.
+4. Say in one line in the session what you did, so someone reading it later
+   follows along.
+
+## Database writes
+
+A `db` line means the page's users changed its data. What to do depends on
+what the page is for, which is why you asked at the start:
+
+- **Nothing asked** — look (`cairn db query --artifact <id> "SELECT * FROM
+  <table> ORDER BY rowid DESC LIMIT 5"`), and mention in the session only
+  what matters (a new submission, a vote that changes the outcome). Do not
+  write to the database unless the user said so.
+- **A queue of requests for Claude** — the page's way of asking you to do
+  something, like a button in Claude Artifacts that calls Claude, except
+  that you have this whole session's tools (files, other CLIs, the web).
+  Process each pending row and write the answer back:
+
+  ```sh
+  cairn db query --artifact <id> "SELECT id, prompt FROM claude_requests WHERE status = 'pending' ORDER BY id"
+  cairn db query --artifact <id> --params '["<answer>", 7]' \
+    "UPDATE claude_requests SET status = 'done', answer = ?, answered_at = datetime('now') WHERE id = ?"
+  ```
+
+  Mark a row `'working'` first when it takes more than a few seconds, and
+  `'error'` with the reason in `answer` when you cannot do it. Your own
+  updates come back as `db` lines: ignore those.
+
+When you build a page meant to be driven this way, give it that table
+(created with `cairn.db.migrate`), insert a row per request, and have the
+page re-read the row every 2 seconds until `status` is `done` or `error`
+(`cairn.js` has no live queries). Say on the page that Claude answers only
+while a session watches it. For simple text generation that needs no tools,
+`cairn.ai.ask` from the page is enough and needs no watcher.
+
+## Without Monitor
+
+In an agent without a Monitor tool, run `cairn watch <id> --json` in the
+background into a file and read the new lines on each turn, or, as a last
+resort, poll `cairn comments list <id>` on a timer: it does not see
+database writes.

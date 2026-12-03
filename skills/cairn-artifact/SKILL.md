@@ -157,7 +157,9 @@ cairn comments watch <id> --json    # one JSON object per line
 
 It reconnects by itself (backoff up to 30 s); `--last-event-id <id>` resumes
 after a known event (ids reset when the server restarts: the stream then
-just starts fresh). Over MCP, the `/mcp` endpoint offers the same as events
+just starts fresh). To stay attached and react to comments and database
+writes as they happen, load the `cairn-watch` skill (`cairn watch <id>` in
+Claude Code's Monitor tool). Over MCP, the `/mcp` endpoint offers the same as events
 (`events/list`, `events/subscribe`, `comment.created`…).
 To start a thread about one element (e.g. to point a reviewer at what
 changed), give its text and/or a selector; replies never take these flags:
@@ -194,7 +196,8 @@ cairn files delete images/local.png --artifact <id>
    `<host>/artifacts/<id>/latest/` in a browser where the user is signed
    in, or use the read tool of a Cairn MCP connector when one is connected.
    An anonymous `curl` of a private page (or of `/shared/<id>`) only gets a
-   redirect to `/login`.
+   redirect to `/login`. To change it, `cairn pull <id> <dir>` downloads the
+   published files; `cairn push <dir>` then publishes back to it.
 
 ## Addressing artifacts
 

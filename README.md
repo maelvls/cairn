@@ -374,6 +374,16 @@ matches the binary (a skill installed as a symlink to a checkout is left
 alone). `cairn skill show` prints it without installing, `cairn skill list`
 lists the skills. Inside this repo it is picked up automatically.
 
+A second skill, [`skills/cairn-watch/`](skills/cairn-watch/SKILL.md), keeps
+Claude attached to an artifact the way Claude Artifacts send comments to
+Claude: `cairn watch <artifact>` prints one line per comment written in the
+browser and per burst of database writes (the agent's own CLI replies are
+left out, so it cannot loop), which Claude Code's Monitor tool turns into
+notifications. Claude answers, edits the page, republishes with
+`--overwrite latest` and resolves the thread; a page can also queue requests
+for Claude in its database. `cairn pull <artifact> <dir>` downloads a
+version's published files when the source is not on the machine.
+
 ## MCP
 
 `POST /mcp` is an [MCP](https://modelcontextprotocol.io) server (Streamable
