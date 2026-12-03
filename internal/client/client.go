@@ -513,3 +513,67 @@ func (c *Client) DownloadFile(artifactID, versionID, name string) (io.ReadCloser
 func (c *Client) DeleteFile(artifactID, versionID, name string) error {
 	return c.doJSON("DELETE", filePath(artifactID, versionID, name), nil, nil)
 }
+
+// SourceFile is one file published in a version (what the viewer's source
+// panel lists).
+type SourceFile struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+// SourceFiles lists the files published in a version.
+func (c *Client) SourceFiles(artifactID, versionID string) ([]SourceFile, error) {
+	var out []SourceFile
+	return out, c.doJSON("GET", "/api/artifacts/"+url.PathEscape(artifactID)+"/versions/"+url.PathEscape(versionID)+"/source", nil, &out)
+}
+
+// DownloadPage fetches one published file of a version as served at
+// /artifacts/{id}/{vid}/{path}.
+func (c *Client) DownloadPage(artifactID, versionID, name string) (io.ReadCloser, error) {
+	segs := strings.Split(name, "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	// The server redirects …/index.html to its directory: ask for that.
+	if segs[len(segs)-1] == "index.html" {
+		segs[len(segs)-1] = ""
+	}
+	req, err := http.NewRequest("GET", c.Host+"/artifacts/"+url.PathEscape(artifactID)+"/"+url.PathEscape(versionID)+"/"+strings.Join(segs, "/"), nil)
+	if err != nil {
+		return nil, err
+	}
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	// A private page answers an unauthenticated request with a redirect to
+	// /login: report it instead of saving the login page.
+	hc := *c.HTTP
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	c.noteToken(resp)
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("GET %s: %s", name, resp.Status)
+	}
+	return resp.Body, nil
+}
+
+// DBTable describes one table or view of a version's shared database.
+type DBTable struct {
+	Name    string `json:"name"`
+	Type    string `json:"type"`
+	Rows    int64  `json:"rows"`
+	Columns []struct {
+		Name string `json:"name"`
+		Type string `json:"type"`
+	} `json:"columns"`
+}
+
+// DBTables describes a version's shared database.
+func (c *Client) DBTables(artifactID, versionID string) ([]DBTable, error) {
+	var out []DBTable
+	return out, c.doJSON("GET", "/api/artifacts/"+url.PathEscape(artifactID)+"/versions/"+url.PathEscape(versionID)+"/db/tables", nil, &out)
+}

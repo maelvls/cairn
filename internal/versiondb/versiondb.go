@@ -311,19 +311,33 @@ func (m *Manager) Exec(ctx context.Context, artifactID, versionID string, write 
 	// hook on real writes only, so an authenticated SELECT (which runs on
 	// the rw pool too, to keep the authorization invariant simple) does not
 	// trigger a stream of empty events.
-	var before int64
+	var before writeMark
 	if write {
-		conn.QueryRowContext(ctx, `SELECT total_changes()`).Scan(&before)
+		before = markOf(ctx, conn)
 	}
 	res, err := m.runStatement(ctx, conn, stmt, write)
-	if err == nil && write {
-		var after int64
-		conn.QueryRowContext(ctx, `SELECT total_changes()`).Scan(&after)
-		if after > before {
-			m.fireWriteHook(artifactID, versionID)
-		}
+	if err == nil && write && markOf(ctx, conn) != before {
+		m.fireWriteHook(artifactID, versionID)
 	}
 	return res, err
+}
+
+// writeMark tells whether statements changed anything: total_changes()
+// moves on INSERT/UPDATE/DELETE, schema_version on DDL (CREATE, ALTER,
+// DROP), and neither on a no-op such as CREATE TABLE IF NOT EXISTS on an
+// existing table — which cairn.db.migrate runs on every page load. No SQL
+// parsing involved.
+type writeMark struct{ changes, schema int64 }
+
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func markOf(ctx context.Context, q rowQuerier) writeMark {
+	var m writeMark
+	q.QueryRowContext(ctx, `SELECT total_changes()`).Scan(&m.changes)
+	q.QueryRowContext(ctx, `PRAGMA schema_version`).Scan(&m.schema)
+	return m
 }
 
 // Batch runs statements inside a single transaction on the read-write pool,
@@ -341,6 +355,7 @@ func (m *Manager) Batch(ctx context.Context, artifactID, versionID string, stmts
 		return nil, err
 	}
 	defer tx.Rollback()
+	before := markOf(ctx, tx)
 	results := make([]*Result, 0, len(stmts))
 	for i, stmt := range stmts {
 		res, err := m.runQuerier(ctx, tx, stmt)
@@ -349,10 +364,13 @@ func (m *Manager) Batch(ctx context.Context, artifactID, versionID string, stmts
 		}
 		results = append(results, res)
 	}
+	changed := markOf(ctx, tx) != before
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	m.fireWriteHook(artifactID, versionID)
+	if changed {
+		m.fireWriteHook(artifactID, versionID)
+	}
 	return results, nil
 }
 

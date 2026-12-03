@@ -22,6 +22,8 @@ Client:
   cairn db               Run SQL against a version's shared database, or watch one (query|watch)
   cairn files            Manage a version's file storage (list|put|get|delete)
   cairn open             Print (or open) an artifact URL
+  cairn watch            Print what people do on an artifact (comments, database writes), for an agent to react to
+  cairn pull             Download a version's published files into a directory
   cairn skill            Install the agent skills shipped with cairn (list|install|show)
 
 Run 'cairn <command> -h' for command flags. Client commands honor
@@ -56,6 +58,10 @@ func main() {
 		err = runFiles(args)
 	case "open":
 		err = runOpen(args)
+	case "watch":
+		err = runWatch(args)
+	case "pull":
+		err = runPull(args)
 	case "skill":
 		err = runSkill(args)
 	case "backup":

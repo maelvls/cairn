@@ -204,14 +204,24 @@ func TestWriteHook(t *testing.T) {
 	if _, err := m.Exec(ctx, "a1", "v1", false, Statement{SQL: "SELECT 1"}); err != nil {
 		t.Fatal(err)
 	}
-	// Write via Exec: CREATE TABLE doesn't bump total_changes() — no hook
-	// (DDL is intentionally silent; use Batch for migrations if you need the
-	// event). The write pool exists but nothing fired.
+	// DDL via Exec: CREATE TABLE moves schema_version — the hook fires once.
 	if _, err := m.Exec(ctx, "a1", "v1", true, Statement{SQL: "CREATE TABLE t (id INTEGER PRIMARY KEY)"}); err != nil {
 		t.Fatal(err)
 	}
+	if len(got) != 1 {
+		t.Fatalf("CREATE TABLE: %d hook calls, want 1", len(got))
+	}
+	got = nil
+	// A no-op DDL (what cairn.db.migrate runs on every page load), alone or
+	// in a batch, changes nothing: no hook.
+	if _, err := m.Exec(ctx, "a1", "v1", true, Statement{SQL: "CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY)"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Batch(ctx, "a1", "v1", []Statement{{SQL: "CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY)"}}); err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != 0 {
-		t.Fatalf("CREATE TABLE fired a hook: %v", got)
+		t.Fatalf("no-op DDL fired %d hook(s)", len(got))
 	}
 	// Authenticated SELECT on the rw pool: also no hook, even though write=true.
 	if _, err := m.Exec(ctx, "a1", "v1", true, Statement{SQL: "SELECT * FROM t"}); err != nil {
