@@ -360,12 +360,19 @@ cairn db query --artifact <claude-session-id> "SELECT ..."
 ```
 
 A ready-made **Claude Code skill** ships in
-[`.claude/skills/cairn-artifact/`](.claude/skills/cairn-artifact/SKILL.md): it
-teaches Claude the whole build → test locally → publish → iterate workflow and
-the `cairn.js` API. It is picked up automatically when working inside this
-repo; copy the directory into any other project's `.claude/skills/` (or
-`~/.claude/skills/` for global use) to let Claude publish artifacts from
-there.
+[`skills/cairn-artifact/`](skills/cairn-artifact/SKILL.md), embedded in the
+`cairn` binary: it teaches Claude the whole build → test locally → publish →
+iterate workflow and the `cairn.js` API. Install it with:
+
+```sh
+cairn skill install                      # into ~/.claude/skills
+cairn skill install --dir .claude/skills # for one project only
+```
+
+Run it again after updating cairn: the installed copy is replaced so it
+matches the binary (a skill installed as a symlink to a checkout is left
+alone). `cairn skill show` prints it without installing, `cairn skill list`
+lists the skills. Inside this repo it is picked up automatically.
 
 ## MCP
 
