@@ -129,8 +129,10 @@ func (s *Server) mcpDispatch(r *http.Request, m rpcMessage) *rpcResponse {
 		resp.Result = map[string]any{
 			"protocolVersion": version,
 			"capabilities": map[string]any{
-				"tools":  map[string]any{"listChanged": false},
-				"events": map[string]any{"listChanged": false},
+				"tools":      map[string]any{"listChanged": false},
+				"events":     map[string]any{"listChanged": false},
+				"resources":  map[string]any{"listChanged": false},
+				"extensions": map[string]any{mcpSkillsExtension: map[string]any{}},
 			},
 			"serverInfo":   map[string]any{"name": "cairn", "title": "Cairn", "version": "1"},
 			"instructions": mcpInstructions,
@@ -218,6 +220,10 @@ func (s *Server) mcpDispatch(r *http.Request, m rpcMessage) *rpcResponse {
 			"structuredContent": map[string]any{"result": out},
 		}
 	default:
+		if out, rpcErr, ok := mcpSkills(m.Method, m.Params); ok {
+			resp.Result, resp.Error = out, rpcErr
+			return resp
+		}
 		resp.Error = &rpcError{-32601, "method not found: " + m.Method}
 	}
 	return resp
