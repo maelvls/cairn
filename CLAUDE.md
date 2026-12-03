@@ -93,9 +93,11 @@ node internal/server/web/ui_diff_test.mjs   # ui.diffLines/ui.hunks (viewer sour
   e2e), `poll` (multi-file + assets + config fetch), `drive` (file storage as
   a shared drive; no database), `todo-react` (TypeScript + React + esbuild;
   push its `dist/`, `src/store.ts` wraps cairn.js).
-- `.claude/skills/cairn-artifact/` — Claude Code skill for building and
+- `skills/cairn-artifact/` — Claude Code skill for building and
   publishing artifacts with the CLI; keep it in sync when CLI flags or the
-  cairn.js API change.
+  cairn.js API change. Embedded in the binary (`skills/embed.go`) for
+  `cairn skill install` (`cmd/cairn/skill.go`); `.claude/skills/cairn-artifact`
+  is a symlink to it so it is picked up inside this repo.
 
 ## Invariants worth keeping
 
