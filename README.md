@@ -415,6 +415,30 @@ https://mcp.example.com {
 
 API keys and session tokens work on `/mcp` too, for scripts.
 
+### Gateway trust
+
+A gateway of MCP connectors (one connector for several services, such as the
+one at `https://vls.dev/mcp`) can call `/mcp` in a user's name instead of
+holding a Cairn token per user (`internal/server/gateway.go`). Off unless
+`--gateway-jwks` is set:
+
+| Flag | Env | |
+|------|-----|-|
+| `--gateway-jwks` | `CAIRN_GATEWAY_JWKS` | JWKS file of the issuer of the gateway's workload tokens (empty: off) |
+| `--gateway-issuer` | `CAIRN_GATEWAY_ISSUER` | their `iss` (default `https://vls.dev`) |
+| `--gateway-subjects` | `CAIRN_GATEWAY_SUBJECTS` | their `sub`, comma-separated (default `docker:accueil`) |
+
+The gateway sends `Authorization: Bearer <JWT>`, an ES256 token of that
+issuer and subject whose `aud` is `--base-url`, checked against the JWKS file
+(re-read when an unknown `kid` shows up, at most every 5 s; any other `alg`
+is refused), plus `X-Gateway-User-Email` (the account that approved the
+assistant at the gateway) and `X-Gateway-Client` (the assistant's name). The
+request then runs as the Cairn account with that email, as Google sign-in
+finds it: no account, or a disabled one, is a 403, never a new account. A
+request carrying `X-Forwarded-For` is refused: the gateway calls Cairn
+directly on the machine's network, not through the reverse proxy. Refusals
+are logged and answer 401/403 with the reason. The token opens `/mcp` only.
+
 | Tool | |
 |------|-|
 | `list_artifacts`, `get_artifact` | artifacts, versions, page URLs |

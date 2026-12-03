@@ -44,6 +44,15 @@ type Config struct {
 	// BaseURL/mcp). OAuth access tokens are bound to it.
 	MCPURL string
 
+	// Gateway trust (gateway.go): a gateway of MCP connectors may call
+	// POST /mcp in a user's name with a workload token. GatewayJWKS is the
+	// path of the issuer's public keys (empty: off); the token must come
+	// from GatewayIssuer, name one of GatewaySubjects (comma-separated) and
+	// be made for BaseURL.
+	GatewayJWKS     string
+	GatewayIssuer   string
+	GatewaySubjects string
+
 	// NtfyURL is the ntfy server comment notifications are published to
 	// (default https://ntfy.sh); each user picks their own topic.
 	NtfyURL string
@@ -128,6 +137,10 @@ type Server struct {
 	aiClient     *http.Client
 	ai           aiQuota
 
+	// gateway checks the calls of a gateway of MCP connectors; nil when
+	// not configured (gateway.go).
+	gateway *gatewayTrust
+
 	tmpl     *template.Template
 	tmplOnce sync.Once
 }
@@ -136,6 +149,10 @@ func New(cfg Config) (*Server, error) {
 	cfg.applyDefaults()
 	if cfg.GoogleClientID != "" && (cfg.GoogleClientSecret == "" || cfg.BaseURL == "") {
 		return nil, errors.New("Google sign-in needs the client secret and --base-url (the redirect URI is <base-url>/auth/google/callback)")
+	}
+	gateway := newGatewayTrust(cfg.GatewayJWKS, cfg.GatewayIssuer, cfg.BaseURL, cfg.GatewaySubjects, cfg.Logger)
+	if cfg.GatewayJWKS != "" && (cfg.BaseURL == "" || gateway == nil) {
+		return nil, errors.New("gateway trust needs --base-url (the audience of the gateway's tokens), --gateway-issuer and --gateway-subjects")
 	}
 	layout, err := store.NewLayout(cfg.DataDir)
 	if err != nil {
@@ -166,6 +183,7 @@ func New(cfg Config) (*Server, error) {
 		anthropicURL: strings.TrimRight(cfg.AnthropicBaseURL, "/") + "/v1/messages",
 		aiClient:     &http.Client{}, // per-call deadline: aiCallTimeout
 	}
+	s.gateway = gateway
 	s.bus = NewEventBus()
 	s.webhooks = newWebhookDeliverer(s)
 	s.eventsHeartbeat = mcpEventsHeartbeat
