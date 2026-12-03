@@ -1,6 +1,6 @@
 ---
 name: cairn-artifact
-description: Build and publish web artifacts (single-page apps with optional shared SQLite data) to a Cairn server using the cairn CLI. Use when asked to create, publish, update, or share an artifact, dashboard, tool, or mini-app on Cairn, to act on the comments people left on one, or to read/write an artifact's shared database.
+description: Build, publish, read and iterate on web artifacts (single-page apps with optional shared SQLite data) on a Cairn server with the cairn CLI. Use when asked to create, publish, update, or share an artifact, dashboard, tool, or mini-app on Cairn, whenever a Cairn artifact URL is given (`<host>/shared/<id>`, `<host>/artifacts/<id>/…`), to read, watch or act on the comments people left on one, to read/write an artifact's shared database or file storage, and whenever a cairn command errored.
 ---
 
 # Publishing artifacts to Cairn
@@ -146,6 +146,19 @@ cairn comments add <id> "Darker palette in v3 (#3)." --reply <comment-id> --reso
 ```
 
 Leave threads you did not handle open, and say why in a reply when relevant.
+
+To wait for feedback on something you just published, stream it instead of
+polling `comments list`:
+
+```sh
+cairn comments watch <id>           # one line per new comment, reply, resolve, reopen or edit
+cairn comments watch <id> --json    # one JSON object per line
+```
+
+It reconnects by itself (backoff up to 30 s); `--last-event-id <id>` resumes
+after a known event (ids reset when the server restarts: the stream then
+just starts fresh). Over MCP, the `/mcp` endpoint offers the same as events
+(`events/list`, `events/subscribe`, `comment.created`…).
 To start a thread about one element (e.g. to point a reviewer at what
 changed), give its text and/or a selector; replies never take these flags:
 
@@ -172,6 +185,17 @@ cairn files get images/local.png --artifact <id> --out ./local.png
 cairn files delete images/local.png --artifact <id>
 ```
 
+## Reading an artifact someone shared
+
+1. `cairn artifact show <id> --json` — the artifact and its versions.
+2. `cairn comments list <id> --all` — its feedback (empty is normal).
+3. The page itself is **not** in the file storage: `cairn files get
+   index.html` is a 404, as expected. Open
+   `<host>/artifacts/<id>/latest/` in a browser where the user is signed
+   in, or use the read tool of a Cairn MCP connector when one is connected.
+   An anonymous `curl` of a private page (or of `/shared/<id>`) only gets a
+   redirect to `/login`.
+
 ## Addressing artifacts
 
 Anywhere an artifact id is expected (`--artifact`, API paths, page URLs), you
@@ -179,6 +203,21 @@ may also pass an exact artifact name or a **resource value such as a Claude
 session id**. A reference matching several artifacts fails with a 409 — fall
 back to the artifact id. So to find "the artifact from this session":
 `cairn artifact show <session-id> --json`.
+
+## Footguns
+
+- `cairn files` is the version's file storage (what `cairn.files` reads and
+  writes), not the published page.
+- `files put` takes the local file as its positional and the storage path
+  as `--path` (default: the file name); `files get` and `files delete` take
+  the storage path as their positional and have no `--path`.
+- Most commands take their positional (id, file, path) either first or
+  after all the flags, never between two flags. `db query` is stricter: the
+  SQL must come after every flag.
+- `cairn open <id>` already prints the URL (`--print` does not exist);
+  `--browser` also opens it, `--shared` gives the viewer URL.
+- A group without a subcommand (`cairn files`, `cairn artifact`…) prints its
+  usage and exits 1: use `-h` to look at a command, not a bare call.
 
 ## Rules
 
