@@ -122,6 +122,17 @@ func (s *Server) handleProtectedResourceMetadata(w http.ResponseWriter, r *http.
 func (s *Server) requireMCPAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		oauthCORS(w)
+		// A gateway of MCP connectors, in a user's name (gateway.go).
+		if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && s.gateway != nil && isGatewayToken(token) {
+			u, status, err := s.gatewayUser(r, token)
+			if err != nil {
+				s.log.Warn("gateway call refused", "method", r.Method, "path", r.URL.Path, "status", status, "reason", err)
+				writeError(w, status, "gateway: "+err.Error())
+				return
+			}
+			next(w, withUser(r, u))
+			return
+		}
 		u, err := s.currentUser(r)
 		if err != nil || u == nil {
 			if s.oauthEnabled() {

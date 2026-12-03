@@ -82,6 +82,12 @@ node internal/server/web/ui_diff_test.mjs   # ui.diffLines/ui.hunks (viewer sour
   `migrations/002_oauth.sql`, hashes only). Access tokens are JWTs with `aud`
   = the MCP URL; `userFromJWT` refuses any `aud` token outside `/mcp`. Keep
   it that way: an MCP connector must not become a full API session.
+- `internal/server/gateway.go` — gateway trust: with `GatewayJWKS` set, a
+  gateway of MCP connectors calls `/mcp` in a user's name (ES256 workload
+  JWT checked against a JWKS file, `aud` = BaseURL, `X-Gateway-User-Email`
+  → existing account only, refused with `X-Forwarded-For`). Hooked in
+  `requireMCPAuth` only; Cairn's own JWTs (HS256, no `kid`) are told apart
+  by their header, not their dots.
 - `internal/client/` — Go API client used by the CLI (zips + multipart push).
 - `examples/` — reference artifacts: `guestbook` (single file, exercised by
   e2e), `poll` (multi-file + assets + config fetch), `drive` (file storage as
