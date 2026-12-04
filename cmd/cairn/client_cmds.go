@@ -49,8 +49,8 @@ func leadOrArg(lead string, fs *flag.FlagSet) string {
 func runLogin(args []string) error {
 	fs := flag.NewFlagSet("login", flag.ExitOnError)
 	host := fs.String("host", envOr("CAIRN_HOST", loadConfig().Host), "server URL, e.g. http://localhost:8787")
-	email := fs.String("email", "", "account email")
-	password := fs.String("password", "", "password (prompted when omitted)")
+	email := fs.String("email", "", "account email: sign in from the terminal instead of the browser")
+	password := fs.String("password", "", "password (with --email; prompted when omitted)")
 	confirmFlag := fs.String("confirm", "", "password confirmation (first login only, for non-interactive use)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -58,9 +58,17 @@ func runLogin(args []string) error {
 	if *host == "" {
 		return fmt.Errorf("--host is required (e.g. cairn login --host http://localhost:8787)")
 	}
-	// Servers older than Google sign-in have no /api/auth/config: password.
-	if ac, err := client.New(*host, "").AuthConfig(); err == nil && ac.Google {
-		return browserLogin(*host)
+	// Sign in through the browser (password, Google or local mode alike)
+	// unless credentials are given for non-interactive use; Google servers
+	// have no password sign-in, so always the browser. Servers older than
+	// browser sign-in have no /api/auth/config: password prompt.
+	if ac, err := client.New(*host, "").AuthConfig(); err == nil {
+		if ac.Google || (*email == "" && *password == "" && *confirmFlag == "") {
+			if *email != "" || *password != "" {
+				fmt.Fprintln(os.Stderr, "this server uses Google sign-in: ignoring --email/--password")
+			}
+			return browserLogin(*host)
+		}
 	}
 	reader := bufio.NewReader(os.Stdin)
 	if *email == "" {
@@ -101,7 +109,7 @@ func runLogin(args []string) error {
 }
 
 // browserLogin signs in through the browser: the server's /auth/cli page
-// (behind Google sign-in) hands a token to a listener on 127.0.0.1, checked
+// (behind the server's sign-in) hands a token to a listener on 127.0.0.1, checked
 // against a random state.
 func browserLogin(host string) error {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
