@@ -49,8 +49,8 @@ func leadOrArg(lead string, fs *flag.FlagSet) string {
 func runLogin(args []string) error {
 	fs := flag.NewFlagSet("login", flag.ExitOnError)
 	host := fs.String("host", envOr("CAIRN_HOST", loadConfig().Host), "server URL, e.g. http://localhost:8787")
-	email := fs.String("email", "", "account email")
-	password := fs.String("password", "", "password (prompted when omitted)")
+	email := fs.String("email", "", "account email: sign in from the terminal instead of the browser")
+	password := fs.String("password", "", "password (with --email; prompted when omitted)")
 	confirmFlag := fs.String("confirm", "", "password confirmation (first login only, for non-interactive use)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -58,8 +58,10 @@ func runLogin(args []string) error {
 	if *host == "" {
 		return fmt.Errorf("--host is required (e.g. cairn login --host http://localhost:8787)")
 	}
-	// Servers older than Google sign-in have no /api/auth/config: password.
-	if ac, err := client.New(*host, "").AuthConfig(); err == nil && ac.Google {
+	// Sign in through the browser (password, Google or local mode alike)
+	// unless credentials are given for non-interactive use. Servers older
+	// than browser sign-in have no /api/auth/config: password prompt.
+	if _, err := client.New(*host, "").AuthConfig(); err == nil && *email == "" && *password == "" {
 		return browserLogin(*host)
 	}
 	reader := bufio.NewReader(os.Stdin)

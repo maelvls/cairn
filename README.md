@@ -81,7 +81,7 @@ on the spot. (Automation can still pre-set the admin password with
 ### Push your first artifact
 
 ```sh
-./cairn login --host http://localhost:8787 --email you@example.com
+./cairn login --host http://localhost:8787   # signs in through the browser
 ./cairn push examples/guestbook --artifact guestbook --create --public \
     --name v1 --changelog "first version"
 ./cairn open guestbook            # prints the URL
@@ -569,9 +569,12 @@ curl -s https://cairn.example.com/mcp -H "Authorization: Bearer $CAIRN_API_KEY" 
   password" disappears from the admin UI. The trust model does not change:
   only accounts an admin created can sign in, matched on the verified Google
   email (the bootstrap admin's email must be a Google account). API keys keep
-  working. `cairn login --host <url>` opens the browser: after Google
-  sign-in, `/auth/cli` asks to confirm, then hands a token to the CLI waiting
-  on `127.0.0.1`.
+  working.
+- **CLI sign-in** — `cairn login --host <url>` opens the browser: after
+  sign-in (password, Google, or none in local mode), `/auth/cli` asks to
+  confirm, then hands a token to the CLI waiting on `127.0.0.1`. For
+  non-interactive use, `--email` (and `--password`) sign in from the
+  terminal instead (password accounts only).
 - **Comment notifications** — each user sets their own [ntfy](https://ntfy.sh)
   topic (gallery → their name → Notifications…, with a test button) and
   subscribes to it in the ntfy app. A new comment or reply notifies the
