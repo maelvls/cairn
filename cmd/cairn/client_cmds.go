@@ -59,10 +59,16 @@ func runLogin(args []string) error {
 		return fmt.Errorf("--host is required (e.g. cairn login --host http://localhost:8787)")
 	}
 	// Sign in through the browser (password, Google or local mode alike)
-	// unless credentials are given for non-interactive use. Servers older
-	// than browser sign-in have no /api/auth/config: password prompt.
-	if _, err := client.New(*host, "").AuthConfig(); err == nil && *email == "" && *password == "" {
-		return browserLogin(*host)
+	// unless credentials are given for non-interactive use; Google servers
+	// have no password sign-in, so always the browser. Servers older than
+	// browser sign-in have no /api/auth/config: password prompt.
+	if ac, err := client.New(*host, "").AuthConfig(); err == nil {
+		if ac.Google || (*email == "" && *password == "" && *confirmFlag == "") {
+			if *email != "" || *password != "" {
+				fmt.Fprintln(os.Stderr, "this server uses Google sign-in: ignoring --email/--password")
+			}
+			return browserLogin(*host)
+		}
 	}
 	reader := bufio.NewReader(os.Stdin)
 	if *email == "" {
@@ -103,7 +109,7 @@ func runLogin(args []string) error {
 }
 
 // browserLogin signs in through the browser: the server's /auth/cli page
-// (behind Google sign-in) hands a token to a listener on 127.0.0.1, checked
+// (behind the server's sign-in) hands a token to a listener on 127.0.0.1, checked
 // against a random state.
 func browserLogin(host string) error {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
