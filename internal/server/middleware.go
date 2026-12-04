@@ -21,11 +21,20 @@ const userCtxKey ctxKey = iota
 // currentUser resolves the request identity from, in order: the Authorization
 // bearer credential (JWT or API key) or the session cookie. It returns
 // (nil, nil) for anonymous requests and an error only for credentials that are
-// present but invalid.
+// present but invalid. In local mode, anonymous requests and invalid (say,
+// expired) credentials act as the local user instead.
 func (s *Server) currentUser(r *http.Request) (*store.User, error) {
 	if u, ok := r.Context().Value(userCtxKey).(*store.User); ok {
 		return u, nil
 	}
+	u, err := s.credentialUser(r)
+	if (err != nil || u == nil) && s.cfg.LocalUser != "" {
+		return s.localUser()
+	}
+	return u, err
+}
+
+func (s *Server) credentialUser(r *http.Request) (*store.User, error) {
 	cred := ""
 	if h := r.Header.Get("Authorization"); h != "" {
 		var ok bool

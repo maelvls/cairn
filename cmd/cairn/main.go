@@ -2,8 +2,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
+
+	"github.com/aloisdeniel/cairn/internal/client"
 )
 
 const usage = `cairn — self-hosted artifact server and client
@@ -74,6 +78,10 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
+		var apiErr *client.APIError
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized {
+			fmt.Fprintln(os.Stderr, "hint: run 'cairn login --host <url>' (logins expire after a week unused), or set CAIRN_API_KEY")
+		}
 		os.Exit(1)
 	}
 }
