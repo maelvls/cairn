@@ -67,6 +67,10 @@ type Config struct {
 	AIModel          string // default model, the latest Sonnet
 	AIDailyLimit     int    // requests per user per UTC day; <= 0 = unlimited
 	AIMaxTokens      int    // max_tokens cap (and default) per request
+
+	// LocalUser, when set, turns sign-in off: requests without valid
+	// credentials act as this user (localmode.go). Needs a loopback Addr.
+	LocalUser string
 }
 
 func (c *Config) applyDefaults() {
@@ -90,6 +94,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.NtfyURL == "" {
 		c.NtfyURL = "https://ntfy.sh"
+	}
+	if c.AdminEmail == "" {
+		c.AdminEmail = c.LocalUser
 	}
 	if c.Logger == nil {
 		c.Logger = slog.Default()
@@ -150,6 +157,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.GoogleClientID != "" && (cfg.GoogleClientSecret == "" || cfg.BaseURL == "") {
 		return nil, errors.New("Google sign-in needs the client secret and --base-url (the redirect URI is <base-url>/auth/google/callback)")
 	}
+	if err := validateLocalMode(cfg); err != nil {
+		return nil, err
+	}
 	gateway := newGatewayTrust(cfg.GatewayJWKS, cfg.GatewayIssuer, cfg.BaseURL, cfg.GatewaySubjects, cfg.Logger)
 	if cfg.GatewayJWKS != "" && (cfg.BaseURL == "" || gateway == nil) {
 		return nil, errors.New("gateway trust needs --base-url (the audience of the gateway's tokens), --gateway-issuer and --gateway-subjects")
@@ -209,6 +219,10 @@ func New(cfg Config) (*Server, error) {
 		st.Close()
 		return nil, err
 	}
+	if err := s.checkLocalUser(); err != nil {
+		st.Close()
+		return nil, err
+	}
 	s.routes()
 	s.webhooks.start()
 	return s, nil
@@ -254,7 +268,7 @@ func adminNameFromEmail(email string) string {
 	return name
 }
 
-func (s *Server) Handler() http.Handler { return s.refreshSession(s.mux) }
+func (s *Server) Handler() http.Handler { return s.localGuard(s.refreshSession(s.mux)) }
 
 // Run serves until ctx is cancelled, then shuts down gracefully.
 func (s *Server) Run(ctx context.Context) error {
@@ -265,7 +279,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	errCh := make(chan error, 1)
 	go func() {
-		s.log.Info("cairn listening", "addr", s.cfg.Addr, "data", s.cfg.DataDir)
+		s.log.Info("cairn listening", "addr", s.cfg.Addr, "data", s.cfg.DataDir, "localUser", s.cfg.LocalUser)
 		errCh <- srv.ListenAndServe()
 	}()
 	select {

@@ -548,6 +548,17 @@ curl -s https://cairn.example.com/mcp -H "Authorization: Bearer $CAIRN_API_KEY" 
   with it gets a new one, in the `X-Cairn-Token` response header (the CLI
   saves it to its config) and, for browsers, a fresh `cairn_token` cookie.
   API keys never expire; OAuth access tokens are not renewed this way.
+  Since renewal starts at half-life, a login left unused for between half
+  and all of the TTL (3.5 to 7 days by default) expires.
+- **Local mode** — for a single-user server on your own machine,
+  `cairn serve --addr 127.0.0.1:8787 --local-user you@example.com` turns
+  sign-in off: requests without valid credentials (including expired ones)
+  act as that user, and the CLI needs only `CAIRN_HOST` or a stored host.
+  The server refuses to start in this mode on a non-loopback address. Since
+  any web page in your browser can reach 127.0.0.1, local mode also only
+  answers loopback host names and the `--base-url` host (against DNS
+  rebinding) and refuses cross-origin writes (`Sec-Fetch-Site`/`Origin`).
+  Other programs running on the machine can still call it.
 - **Password reset** — an admin resets the account; the user picks a new
   password at next sign-in. Tokens are invalidated instantly on reset/disable.
 - **Google sign-in** — set `--google-client-id` / `--google-client-secret`
