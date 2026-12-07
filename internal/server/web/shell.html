@@ -842,7 +842,7 @@
   // The comments API seen as a chat: each thread is a conversation, the
   // most recently active first; resolving one marks it done, which never
   // hides it. A poll re-renders it under whatever the user is doing:
-  // drafts, the focused box and the scroll survive (renderPanel).
+  // drafts, the focused box and the scroll survive (rerenderChat).
   const seen = new Set(); // comments already shown: the others fade in
   let seenReady = false;
   const expanded = new Set(); // long conversations shown in full
@@ -870,9 +870,71 @@
     composing = false;
     if (chatStale) { chatStale = false; if (S.tab === 'comments') rerenderChat(); }
   });
+  // rerenderChat updates the chat under whatever the user is doing. A text
+  // box is never replaced nor moved: browsers drop its undo history when it
+  // leaves the document (Chromium does even for a move), and its focus,
+  // caret and draft go with it. The pane is morphed into a fresh render
+  // instead: every element holding a box is kept and patched, the rest is
+  // replaced by the fresh nodes.
   function rerenderChat() {
     if (composing) { chatStale = true; return; }
-    renderPanel(); // keeps the scroll, the drafts and the focus
+    const pane = document.getElementById('pane');
+    if (S.tab !== 'comments' || pane.dataset.tab !== 'comments' || !pane.querySelector('textarea[data-draft]')) { renderPanel(); return; }
+    const top = pane.scrollTop;
+    // commentsPane keeps the conversations that have a draft (paneDrafts).
+    paneDrafts = new Map();
+    for (const ta of pane.querySelectorAll('textarea[data-draft]')) if (ta.value) paneDrafts.set(ta.dataset.draft, ta.value);
+    let fresh;
+    try { fresh = commentsPane(); } finally { paneDrafts = null; }
+    morph(pane, fresh);
+    for (const ta of pane.querySelectorAll('textarea[data-draft]')) sizeBox(ta);
+    pane.scrollTop = top;
+  }
+  // The draft keys of the boxes in el (el included).
+  const boxKeys = el => el.nodeType !== 1 ? []
+    : (el.matches('textarea[data-draft]') ? [el] : [...el.querySelectorAll('textarea[data-draft]')]).map(t => t.dataset.draft);
+  // morph makes old (in the document) look like fresh (a detached render).
+  // A child of fresh holding a box is matched to the child of old holding
+  // the same box, which is kept and morphed in turn; the other children are
+  // fresh's own nodes. Kept children stay put unless their order changed.
+  function morph(old, fresh) {
+    if (old.localName === 'textarea') {
+      for (const a of ['placeholder', 'aria-label']) if (old.getAttribute(a) !== fresh.getAttribute(a)) old.setAttribute(a, fresh.getAttribute(a));
+      return;
+    }
+    if (fresh.nodeType === 1) {
+      for (const a of [...old.attributes]) if (!fresh.hasAttribute(a.name)) old.removeAttribute(a.name);
+      for (const a of fresh.attributes) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
+    }
+    const holder = new Map(); // box key → the child of old holding it
+    for (const c of old.children) for (const k of boxKeys(c)) holder.set(k, c);
+    const used = new Set();
+    const target = [...fresh.childNodes].map(fc => {
+      const oc = boxKeys(fc).map(k => holder.get(k)).find(c => c && !used.has(c));
+      if (!oc) return fc;
+      used.add(oc);
+      morph(oc, fc);
+      return oc;
+    });
+    // Reordering moves some kept children (a reply sends its conversation
+    // to the top): never the one with the focused box, the others move
+    // around it. Pinned children stay; they must keep their old order.
+    const pos = new Map([...old.childNodes].map((c, i) => [c, i]));
+    const focus = target.find(n => pos.has(n) && n.contains(document.activeElement));
+    const fi = focus ? pos.get(focus) : 0, ft = target.indexOf(focus);
+    const pinned = new Set();
+    let last = -1;
+    target.forEach((n, i) => {
+      if (!pos.has(n)) return;
+      const p = pos.get(n);
+      if (n === focus || (p > last && (!focus || i > ft || p < fi))) { pinned.add(n); last = p; }
+    });
+    for (const c of [...old.childNodes]) if (!pinned.has(c)) c.remove();
+    let ref = old.firstChild;
+    for (const n of target) {
+      if (n === ref) ref = ref.nextSibling;
+      else old.insertBefore(n, ref);
+    }
   }
 
   // ---------------------------------------------------------- presence
@@ -1069,39 +1131,52 @@
   }
 
   // chatBox is a growing one-line input: Enter sends, Shift+Enter starts a
-  // new line. key names its draft for rerenderChat.
-  // A poll can re-render the chat while a message is sending: sending keeps
-  // the new box locked too, and a failure puts the text back in whichever
-  // box has its key by then.
+  // new line. key names the box for rerenderChat, which keeps the textarea
+  // and swaps the buttons around it: handlers look their box up in the
+  // document, and the send function up in boxSend. A box stays locked while
+  // its message sends; a failure puts the text back.
   const sending = new Set();
+  const boxSend = new Map(); // box key → its send function, from the latest render
   function chatBox({key, placeholder, onSend, tools = []}) {
-    const send = h('button.btn.send', {title: 'Send (Enter)', 'aria-label': 'Send', disabled: true, onclick: () => submit()}, icon('send'));
+    boxSend.set(key, onSend);
+    const send = h('button.btn.send', {title: 'Send (Enter)', 'aria-label': 'Send', disabled: true,
+      onclick: e => submitBox(e.currentTarget.closest('.chatinput').querySelector('textarea'))}, icon('send'));
     const ta = h('textarea', {rows: 1, placeholder, 'aria-label': placeholder, 'data-draft': key, readOnly: sending.has(key),
-      oninput: () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 192) + 'px'; send.disabled = !ta.value.trim(); },
-      onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } },
+      oninput: e => sizeBox(e.currentTarget),
+      onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submitBox(e.currentTarget); } },
     });
-    async function submit() {
-      const body = ta.value.trim();
-      if (!body || sending.has(key)) return;
-      sending.add(key);
-      ta.readOnly = true; send.disabled = true;
-      ta.value = ''; // before the re-render, which would keep it as a draft
-      let failed = null;
-      try { await onSend(body); } catch (e) { failed = e; }
-      sending.delete(key);
-      const box = document.querySelector(`#pane textarea[data-draft="${CSS.escape(key)}"]`) || ta;
-      box.readOnly = false;
-      if (failed) { if (!box.value) box.value = body; fail(failed); }
-      box.dispatchEvent(new Event('input'));
-    }
     return h('div.chatinput', ta, ...tools, send);
   }
+  function sizeBox(ta) {
+    ta.style.height = 'auto';
+    ta.style.height = Math.min(ta.scrollHeight, 192) + 'px';
+    const send = ta.closest('.chatinput')?.querySelector('.send');
+    if (send) send.disabled = !ta.value.trim() || sending.has(ta.dataset.draft);
+  }
+  async function submitBox(ta) {
+    const key = ta.dataset.draft, body = ta.value.trim();
+    if (!body || sending.has(key)) return;
+    sending.add(key);
+    ta.readOnly = true;
+    ta.value = ''; // sent: out of the box before the re-render
+    sizeBox(ta);
+    let failed = null;
+    try { await boxSend.get(key)(body); } catch (e) { failed = e; }
+    sending.delete(key);
+    const box = [...document.querySelectorAll('#pane textarea[data-draft]')].find(t => t.dataset.draft === key) || ta;
+    box.readOnly = false;
+    if (failed) { if (!box.value) box.value = body; fail(failed); }
+    sizeBox(box);
+  }
+  // live is the current copy of a comment: a poll replaces S.comments, and
+  // handlers hold the copy of the render that made them.
+  const live = c => S.comments.find(x => x.id === c.id) || c;
 
   async function postComment(body, parent, pending) {
     const c = await post(base + '/comments', {body, parentId: parent ? parent.id : '',
       versionId: pending ? pending.versionId : S.current.id, anchor: pending ? pending.anchor : undefined});
     S.comments.push(c);
-    if (parent) parent.resolvedAt = '';
+    if (parent) live(parent).resolvedAt = '';
     if (pending && S.anchor === pending) S.anchor = null;
     if (!parent && S.cfilter === 'open') S.cfilter = 'all';
     refreshPresence();
@@ -1134,14 +1209,19 @@
   }
   async function resolve(root, resolved) {
     try {
-      Object.assign(root, await patch(base + '/comments/' + root.id, {resolved}));
+      // live() after the await: a poll may have replaced S.comments meanwhile.
+      const updated = await patch(base + '/comments/' + root.id, {resolved});
+      Object.assign(live(root), updated);
       renderTools(); rerenderChat();
     } catch (e) { fail(e); }
   }
   async function editComment(c) {
     const r = await ask({title: 'Edit message', ok: 'Save', fields: [{name: 'body', label: 'message', type: 'textarea', value: c.body}]});
     if (!r) return;
-    try { Object.assign(c, await patch(base + '/comments/' + c.id, {body: r.body})); rerenderChat(); } catch (e) { fail(e); }
+    try {
+      const updated = await patch(base + '/comments/' + c.id, {body: r.body});
+      Object.assign(live(c), updated); rerenderChat();
+    } catch (e) { fail(e); }
   }
   async function deleteComment(c) {
     const ok = await ask({title: 'Delete this message?', danger: true, ok: 'Delete', text: c.parentId ? '' : 'It starts the conversation: the replies go with it.'});
