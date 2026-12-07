@@ -3,15 +3,17 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 )
 
 // Agent presence: whether an agent (`cairn watch` fed to Claude Code's
-// Monitor) is attached to an artifact, and whether it is busy with
-// something people did in the browser. The viewer shows it as a pulse in
-// its toolbar, so whoever comments knows someone will react, and when.
+// Monitor) is attached to an artifact, and what it owes an answer to. The
+// viewer shows it as a pulse in its toolbar and as a typing indicator under
+// each thread waiting for the agent, so whoever comments knows someone will
+// react, and where.
 //
 // The server cannot see the agent think; it infers it from the events that
 // travel to the watcher:
@@ -19,10 +21,12 @@ import (
 //   - watching: an agent watcher holds the comments stream open (it says so
 //     with ?agent=<name>), or held it less than presenceGrace ago (a Monitor
 //     being re-armed reconnects within seconds);
-//   - thinking: since then, something written in the browser reached it (a
-//     comment, a reply, an edit, a reopened thread, a database write), and
-//     no agent has written back yet (a comment or a database write made with
-//     the CLI or over MCP), for at most thinkingTimeout.
+//   - thinking: since then, something written in the browser waits for the
+//     agent, for at most thinkingTimeout. Each thread waits on its own: a
+//     comment, reply, edit or reopening made in the browser makes its thread
+//     wait until an agent replies in it (with the CLI or over MCP) or
+//     someone resolves it. A database write from the page makes the page
+//     wait until an agent writes to the database.
 //
 // In-memory, like the event bus: a restart forgets it, and the watchers
 // reconnect.
@@ -34,16 +38,21 @@ const (
 )
 
 type presenceState struct {
-	State string    `json:"state"` // offline, watching, thinking
-	Agent string    `json:"agent,omitempty"`
-	Since time.Time `json:"since,omitzero"` // when thinking began
+	State   string    `json:"state"` // offline, watching, thinking
+	Agent   string    `json:"agent,omitempty"`
+	Since   time.Time `json:"since,omitzero"`    // when the oldest wait began
+	Threads []string  `json:"threads,omitempty"` // root ids of the waiting threads, oldest first
+	Page    bool      `json:"page,omitempty"`    // a database write from the page waits
 }
+
+// pageWait is the key of the page's database writes in artifactPresence.waits.
+const pageWait = ""
 
 type artifactPresence struct {
 	watchers int
 	agent    string
-	left     time.Time // when the last watcher disconnected
-	thinking time.Time // zero: idle
+	left     time.Time            // when the last watcher disconnected
+	waits    map[string]time.Time // thread root id (or pageWait) → since when
 }
 
 type presence struct {
@@ -63,7 +72,7 @@ func (p *presence) join(artifactID, agent string) (leave func()) {
 	defer p.mu.Unlock()
 	a := p.m[artifactID]
 	if a == nil {
-		a = &artifactPresence{}
+		a = &artifactPresence{waits: map[string]time.Time{}}
 		p.m[artifactID] = a
 	}
 	a.watchers++
@@ -88,22 +97,21 @@ func (p *presence) attached(a *artifactPresence) bool {
 
 // observe updates the state with an event published on the bus.
 func (p *presence) observe(e Event) {
-	var browser bool
+	var d struct {
+		ID       string `json:"id"`
+		ParentID string `json:"parentId"`
+		Via      string `json:"via"`
+	}
 	switch e.Name {
-	case "comment.created", "comment.updated", "comment.reopened", "db.write":
-		var d struct {
-			Via string `json:"via"`
-		}
+	case "comment.created", "comment.updated", "comment.reopened", "comment.resolved", "db.write":
 		json.Unmarshal(e.Data, &d)
-		browser = d.Via == "web"
-		// Reopened and resolved events carry the comment's origin, not who
-		// acted: an agent never reopens, and resolving says nothing new
-		// (the agent's reply, which comes first, already did).
-		if e.Name == "comment.reopened" && !browser {
-			return
-		}
 	default:
 		return
+	}
+	browser := d.Via == "web"
+	root := d.ParentID
+	if root == "" {
+		root = d.ID
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -114,11 +122,25 @@ func (p *presence) observe(e Event) {
 		}
 		return
 	}
+	wait := func(key string) {
+		if _, ok := a.waits[key]; !ok {
+			a.waits[key] = p.now()
+		}
+	}
+	// Reopened and resolved events carry the comment's origin, not who
+	// acted: an agent never reopens, and a resolved thread waits for nobody,
+	// whoever resolved it.
 	switch {
-	case browser && a.thinking.IsZero():
-		a.thinking = p.now()
-	case !browser:
-		a.thinking = time.Time{}
+	case e.Name == "db.write" && browser:
+		wait(pageWait)
+	case e.Name == "db.write":
+		delete(a.waits, pageWait)
+	case e.Name == "comment.resolved":
+		delete(a.waits, root)
+	case browser:
+		wait(root)
+	case e.Name == "comment.created" && d.ParentID != "":
+		delete(a.waits, root) // the agent's reply
 	}
 }
 
@@ -129,10 +151,30 @@ func (p *presence) state(artifactID string) presenceState {
 	if !p.attached(a) {
 		return presenceState{State: "offline"}
 	}
-	if !a.thinking.IsZero() && p.now().Sub(a.thinking) < thinkingTimeout {
-		return presenceState{State: "thinking", Agent: a.agent, Since: a.thinking.UTC()}
+	st := presenceState{State: "watching", Agent: a.agent}
+	now := p.now()
+	for key, since := range a.waits {
+		if now.Sub(since) >= thinkingTimeout {
+			delete(a.waits, key) // never sticks
+			continue
+		}
+		if st.Since.IsZero() || since.Before(st.Since) {
+			st.Since = since.UTC()
+		}
+		if key == pageWait {
+			st.Page = true
+		} else {
+			st.Threads = append(st.Threads, key)
+		}
 	}
-	return presenceState{State: "watching", Agent: a.agent}
+	if !st.Since.IsZero() {
+		st.State = "thinking"
+	}
+	sort.Slice(st.Threads, func(i, j int) bool {
+		ti, tj := a.waits[st.Threads[i]], a.waits[st.Threads[j]]
+		return ti.Before(tj) || ti.Equal(tj) && st.Threads[i] < st.Threads[j]
+	})
+	return st
 }
 
 // agentName is the ?agent= value of a comments stream, trimmed to something
