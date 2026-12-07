@@ -829,7 +829,7 @@
   // [label](https://…), shown as their label (so a reply can link !2128
   // without spelling the URL), and bare http(s) URLs, minus the sentence's
   // trailing punctuation.
-  const LINK_RE = /\[([^\]\n]+)\]\((https?:\/\/[^\s()]+)\)|\bhttps?:\/\/[^\s<>"')\]]+/g;
+  const LINK_RE = /\[([^\]\n]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)|\bhttps?:\/\/[^\s<>"')\]]+/g;
   function richText(text) {
     const out = h('div.text');
     let last = 0;
