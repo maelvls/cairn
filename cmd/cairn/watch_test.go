@@ -50,3 +50,31 @@ func TestValidRelPath(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchEveryLinesNameTheirArtifact(t *testing.T) {
+	web := store.Comment{ID: "c1", Author: "Ann", Via: "web", Body: "darker"}
+	l := commentLine(commentEvent(t, "comment.created", web), false)
+	l.Artifact, l.ArtifactName = "a1", "guestbook"
+
+	var out bytes.Buffer
+	(&watchPrinter{w: &out, every: true}).print(l)
+	want := `[ev 7] guestbook (a1): comment c1 by Ann: darker`
+	if got := strings.TrimSpace(out.String()); got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+
+	out.Reset()
+	(&watchPrinter{w: &out, json: true, every: true}).print(&watchLine{Event: "db", ID: "8", Artifact: "a1", ArtifactName: "guestbook", Writes: 2, Version: "v1"})
+	var got watchLine
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Artifact != "a1" || got.ArtifactName != "guestbook" {
+		t.Fatalf("json: %s (%v)", out.String(), err)
+	}
+
+	// A single artifact keeps the old format.
+	out.Reset()
+	l.Artifact, l.ArtifactName = "a1", "guestbook"
+	(&watchPrinter{w: &out}).print(l)
+	if got := strings.TrimSpace(out.String()); got != `[ev 7] comment c1 by Ann: darker` {
+		t.Fatalf("single artifact: %s", got)
+	}
+}
