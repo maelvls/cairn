@@ -83,6 +83,8 @@
   .tabs [role=tab]:hover{color:var(--text)}
   .tabs [role=tab][aria-selected=true]{color:var(--text); background:var(--bg-hover); box-shadow:inset 0 -1px 0 var(--accent)}
   .tabs .badge{font-size:9.5px; padding:2px 4px; min-width:15px}
+  .tabs .ptitle{display:inline-flex; align-items:center; gap:.4rem; padding:6px 9px; font-family:var(--mono); font-size:12px; font-weight:400; color:var(--text)}
+  .tabs .ptitle svg{width:14px; height:14px}
   .pane{flex:1; overflow:auto; min-height:0; overscroll-behavior:contain}
   .sec{padding:1rem 1.1rem; border-bottom:1px solid var(--line-soft); display:grid; gap:.65rem}
   .sec:last-child{border-bottom:0}
@@ -351,7 +353,7 @@
     return h('button.btn.ghost', {id, title: label, 'aria-label': label, ...attrs}, icon(ic), h('span.label', label));
   }
   function renderTools() {
-    const tabs = panelTabs();
+    const tabs = toolbarTabs();
     const n = openThreads();
     const els = [
       tool('copyBtn', 'link', 'Copy link', {onclick: () => copy(location.origin + viewerURL(S.follow ? null : S.current))}),
@@ -362,8 +364,8 @@
       h('span.sep'),
       ...tabs.map(t => {
         const b = tool('tab-' + t.id, t.icon, t.label, {
-          onclick: () => togglePanel(t.id), 'aria-pressed': String(S.tab === t.id),
-          class: S.tab === t.id ? 'on' : null,
+          onclick: () => togglePanel(t), 'aria-pressed': String(t.panes.includes(S.tab)),
+          class: t.panes.includes(S.tab) ? 'on' : null,
         });
         if (t.id === 'comments' && n) b.append(h('span.badge', n));
         return b;
@@ -537,36 +539,51 @@
   }
 
   // ------------------------------------------------------------- panel
+  // The panes of the side panel. The toolbar has a button per group:
+  // Comments, then Details, whose pane switches between its overview, the
+  // shared database and the published source.
+  const DETAILS = [
+    {id: 'info', icon: 'info', label: 'Overview'},
+    {id: 'data', icon: 'database', label: 'Data'},
+    {id: 'source', icon: 'code', label: 'Source'},
+  ];
   function panelTabs() {
+    return [me && {id: 'comments', icon: 'comment', label: 'Comments'}, ...DETAILS].filter(Boolean);
+  }
+  function toolbarTabs() {
     return [
-      {id: 'info', icon: 'info', label: 'Details'},
-      me && {id: 'comments', icon: 'comment', label: 'Comments'},
-      {id: 'data', icon: 'database', label: 'Data'},
-      {id: 'source', icon: 'code', label: 'Source'},
+      me && {id: 'comments', icon: 'comment', label: 'Comments', panes: ['comments']},
+      {id: 'info', icon: 'info', label: 'Details', panes: DETAILS.map(d => d.id)},
     ].filter(Boolean);
   }
-  function togglePanel(id) { openPanel(S.tab === id ? null : id); }
+  let lastDetail = 'info'; // Details reopens on the pane last shown in it
+  function togglePanel(t) { openPanel(t.panes.includes(S.tab) ? null : t.id === 'info' ? lastDetail : t.id); }
   function openPanel(id) {
     if (id && !panelTabs().some(t => t.id === id)) id = null;
     S.tab = id;
+    if (DETAILS.some(d => d.id === id)) lastDetail = id;
     document.getElementById('panel').hidden = !id;
     try { localStorage.setItem('cairn.viewer.tab', id || ''); } catch {}
     history.replaceState(null, '', location.pathname + (id ? '#' + id : ''));
     renderTools();
     if (id) renderPanel();
   }
+  // The panel's header: what the toolbar button opened (Comments), or the
+  // switch between the panes of Details; and the close button.
   function renderTabs() {
-    document.getElementById('tabs').replaceChildren(...panelTabs().map(t => {
-      const b = h('button', {role: 'tab', 'aria-selected': String(S.tab === t.id), onclick: () => openPanel(t.id)}, icon(t.icon), t.label);
-      if (t.id === 'comments' && openThreads()) b.append(h('span.badge', openThreads()));
-      return b;
-    }), h('span.spacer'), h('button.btn.ghost.icon', {title: 'Close panel', 'aria-label': 'Close panel', onclick: () => openPanel(null)}, icon('x')));
+    const head = S.tab === 'comments'
+      ? [h('h2.ptitle', icon('comment'), 'Comments')]
+      : DETAILS.map(t => h('button', {role: 'tab', 'aria-selected': String(S.tab === t.id), onclick: () => openPanel(t.id)}, icon(t.icon), t.label));
+    document.getElementById('tabs').replaceChildren(...head,
+      h('span.spacer'), h('button.btn.ghost.icon', {title: 'Close panel', 'aria-label': 'Close panel', onclick: () => openPanel(null)}, icon('x')));
   }
   function renderPanel() {
     renderTabs();
     const pane = document.getElementById('pane');
     const render = {info: infoPane, comments: commentsPane, data: dataPane, source: sourcePane}[S.tab];
-    const top = pane.scrollTop;
+    // A re-render keeps the scroll position; another pane starts at the top.
+    const top = pane.dataset.tab === S.tab ? pane.scrollTop : 0;
+    pane.dataset.tab = S.tab;
     pane.replaceChildren(render());
     pane.scrollTop = top;
   }
