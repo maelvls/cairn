@@ -155,8 +155,9 @@ func watchEvery(ctx context.Context, c *client.Client, initial []*store.Artifact
 			}
 			actx, acancel := context.WithCancel(ctx)
 			running[a.ID] = acancel
-			out.header(c, a)
+			// Subscribe first: the stream does not replay what it missed.
 			go watchArtifact(actx, c, a, lastID, agent, events)
+			out.header(c, a)
 		}
 		for id, stop := range running {
 			if !seen[id] {
@@ -324,7 +325,10 @@ func (p *watchPrinter) print(l *watchLine) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.every {
-		l.Artifact, l.ArtifactName = "", ""
+		// A copy: printEvents keys pending db lines by l.Artifact.
+		c := *l
+		c.Artifact, c.ArtifactName = "", ""
+		l = &c
 	}
 	if p.json {
 		b, _ := json.Marshal(l)
