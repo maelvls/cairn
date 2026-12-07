@@ -137,8 +137,9 @@ type entry struct {
 // so an outside watcher (the SSE handler, MCP delivery) can notice without
 // polling. It never runs for failed writes, reads or anonymous callers (those
 // are routed to the query_only pool). It is invoked inline on the write
-// goroutine — keep implementations non-blocking.
-type WriteHook func(artifactID, versionID string)
+// goroutine — keep implementations non-blocking. ctx is the writer's: the
+// server reads from it who made the write (the browser or an agent).
+type WriteHook func(ctx context.Context, artifactID, versionID string)
 
 // Manager caches open handles to version databases.
 type Manager struct {
@@ -165,12 +166,12 @@ func (m *Manager) SetWriteHook(h WriteHook) {
 	m.hookMu.Unlock()
 }
 
-func (m *Manager) fireWriteHook(artifactID, versionID string) {
+func (m *Manager) fireWriteHook(ctx context.Context, artifactID, versionID string) {
 	m.hookMu.RLock()
 	h := m.hook
 	m.hookMu.RUnlock()
 	if h != nil {
-		h(artifactID, versionID)
+		h(ctx, artifactID, versionID)
 	}
 }
 
@@ -317,7 +318,7 @@ func (m *Manager) Exec(ctx context.Context, artifactID, versionID string, write 
 	}
 	res, err := m.runStatement(ctx, conn, stmt, write)
 	if err == nil && write && markOf(ctx, conn) != before {
-		m.fireWriteHook(artifactID, versionID)
+		m.fireWriteHook(ctx, artifactID, versionID)
 	}
 	return res, err
 }
@@ -369,7 +370,7 @@ func (m *Manager) Batch(ctx context.Context, artifactID, versionID string, stmts
 		return nil, err
 	}
 	if changed {
-		m.fireWriteHook(artifactID, versionID)
+		m.fireWriteHook(ctx, artifactID, versionID)
 	}
 	return results, nil
 }

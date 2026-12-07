@@ -239,7 +239,8 @@ func (s *Server) publishCommentEvent(name string, a *store.Artifact, c *store.Co
 		s.log.Warn("event marshal", "event", name, "artifact", a.ID, "comment", c.ID, "err", err)
 		return
 	}
-	s.bus.Publish(Event{Name: name, ArtifactID: a.ID, Data: data}, artifactTopic(a.ID), allEventsTopic)
+	e := s.bus.Publish(Event{Name: name, ArtifactID: a.ID, Data: data}, artifactTopic(a.ID), allEventsTopic)
+	s.presence.observe(e)
 }
 
 func (s *Server) handleDeleteComment(w http.ResponseWriter, r *http.Request) {

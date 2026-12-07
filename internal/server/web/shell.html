@@ -39,6 +39,19 @@
     .tools{order:9; flex:1 1 100%; justify-content:space-between}
   }
 
+  /* Agent presence: a calm ring while an agent watches (cairn watch), a
+     beat while what someone did here waits for its answer. */
+  .presence{flex:none; gap:.45rem; padding-left:7px}
+  .presence .dot{position:relative; width:7px; height:7px; border-radius:50%; background:currentColor; flex:none}
+  .presence .dot::after{content:""; position:absolute; inset:0; border-radius:50%; background:currentColor; animation:presence-ring 2.8s ease-out infinite}
+  .presence.watching{color:var(--accent); border-color:var(--accent-dim)}
+  .presence.thinking{color:var(--accent-ink); background:var(--accent); border-color:var(--accent)}
+  .presence.thinking .dot{animation:presence-beat 1s ease-in-out infinite}
+  .presence.thinking .dot::after{animation-duration:1s}
+  @keyframes presence-ring{from{transform:scale(1); opacity:.7} 60%,to{transform:scale(2.8); opacity:0}}
+  @keyframes presence-beat{50%{transform:scale(.55); opacity:.55}}
+  @media (max-width:1100px){ .presence{padding-right:7px} .presence .label{display:none} }
+
   .banner{
     display:flex; align-items:center; gap:.4rem .8rem; flex-wrap:wrap;
     padding:.4rem clamp(12px,3vw,24px); font-family:var(--mono); font-size:12px;
@@ -238,6 +251,7 @@
       <small id="subtitle">{{.Artifact.Name}}</small>
     </div>
     <span id="visibility"></span>
+    <span class="pill presence" id="presence" role="status" aria-live="polite" hidden></span>
     <span class="spacer"></span>
     <label class="sr-only" for="version">Version</label>
     <select class="input" id="version"></select>
@@ -736,6 +750,35 @@
   }
   if (me) setInterval(refreshComments, 10000);
 
+  // ---------------------------------------------------------- presence
+  // Whether an agent watches this artifact (cairn watch), and is busy with
+  // something done here: the server infers it from the events it relays.
+  const presenceEl = document.getElementById('presence');
+  let presenceKey = '';
+  async function refreshPresence() {
+    if (!me || document.hidden) return;
+    let p;
+    try { p = await api(base + '/presence'); } catch { return; }
+    const key = [p.state, p.agent, p.since].join('|');
+    if (key === presenceKey) return;
+    presenceKey = key;
+    presenceEl.hidden = p.state === 'offline';
+    if (presenceEl.hidden) return;
+    const name = p.agent || 'An agent', thinking = p.state === 'thinking';
+    presenceEl.className = 'pill presence ' + p.state;
+    // Short: the toolbar is crowded. The tooltip says who and what.
+    presenceEl.replaceChildren(h('span.dot'), h('span.label', thinking ? 'thinking…' : 'watching'));
+    presenceEl.title = thinking
+      ? `${name} is thinking: working on what was done here ${ago(p.since)}. It answers in the comments or in the page.`
+      : `${name} is watching: it reacts to comments here as they are posted, and the page reloads after each change.`;
+    presenceEl.setAttribute('aria-label', presenceEl.title);
+  }
+  if (me) {
+    refreshPresence();
+    setInterval(refreshPresence, 3000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshPresence(); });
+  }
+
   const URL_RE = /\bhttps?:\/\/[^\s<>"')\]]+/g;
   function richText(text) {
     const out = h('div.text');
@@ -827,6 +870,7 @@
         const c = await post(base + '/comments', {body, parentId: parent ? parent.id : '',
           versionId: pending ? pending.versionId : S.current.id, anchor: pending ? pending.anchor : undefined});
         S.comments.push(c);
+        refreshPresence();
         if (pending && S.anchor === pending) S.anchor = null;
         if (parent) parent.resolvedAt = '';
         if (!parent && S.cfilter === 'resolved') S.cfilter = 'open';

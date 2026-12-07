@@ -44,6 +44,11 @@ func (s *Server) handleCommentsStream(w http.ResponseWriter, r *http.Request) {
 
 	ch, cancel := s.bus.Subscribe(artifactTopic(a.ID))
 	defer cancel()
+	// An agent watcher (cairn watch) names itself, so the viewer can show
+	// that someone reacts to the comments (presence.go).
+	if name := agentName(r); name != "" {
+		defer s.presence.join(a.ID, name)()
+	}
 
 	// Last-Event-ID replay would read from a persistent event log; the bus
 	// is in-memory, so we honor it only to skip events older than the

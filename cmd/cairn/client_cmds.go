@@ -821,7 +821,7 @@ func commentsWatch(args []string) error {
 // streamComments opens one SSE connection and prints events until it ends,
 // returning the last event id seen so the caller can resume there.
 func streamComments(ctx context.Context, c *client.Client, artifactID, lastEventID string, jsonOut bool) (string, error) {
-	resp, err := c.WatchComments(artifactID, lastEventID)
+	resp, err := c.WatchComments(artifactID, lastEventID, "")
 	if err != nil {
 		return "", err
 	}

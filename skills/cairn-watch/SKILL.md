@@ -49,7 +49,15 @@ the publish, comments and database commands this one relies on.
 
 5. **Tell the user** in one line that you are watching, with the viewer URL
    (`<host>/shared/<id>`): they comment there, and the page reloads by
-   itself after each of your pushes.
+   itself after each of your pushes. The viewer's toolbar shows "Claude is
+   watching" while the monitor runs (`--as <name>` to show another name).
+
+The viewer turns that into a pulsing "Claude is thinking…" as soon as
+something done in the browser reaches you (a comment, reply, edit, reopened
+thread or database write), and back to "watching" at your first comment or
+database write made with the CLI (or after 10 minutes). So reply last, once
+the change is pushed, and always reply or write back, even to say you did
+nothing: otherwise the page says you are still thinking.
 
 The session must stay alive for this to work (a background job, or a
 terminal left open): say so if the user seems about to close it.
