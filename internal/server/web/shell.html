@@ -848,13 +848,22 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshPresence(); });
   }
 
-  const URL_RE = /\bhttps?:\/\/[^\s<>"')\]]+/g;
+  // Comment text is plain, with two kinds of links: Markdown ones,
+  // [label](https://…), shown as their label (so a reply can link !2128
+  // without spelling the URL), and bare http(s) URLs, minus the sentence's
+  // trailing punctuation.
+  const LINK_RE = /\[([^\]\n]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)|\bhttps?:\/\/[^\s<>"')\]]+/g;
   function richText(text) {
     const out = h('div.text');
     let last = 0;
-    for (const m of text.matchAll(URL_RE)) {
-      out.append(text.slice(last, m.index), h('a', {href: m[0], target: '_blank', rel: 'noopener'}, m[0]));
-      last = m.index + m[0].length;
+    for (const m of text.matchAll(LINK_RE)) {
+      let [all, label, href] = m;
+      if (!href) {
+        href = label = all.replace(/[.,;:!?]+$/, '');
+        all = href;
+      }
+      out.append(text.slice(last, m.index), h('a', {href, target: '_blank', rel: 'noopener', title: label === href ? null : href}, label));
+      last = m.index + all.length;
     }
     out.append(text.slice(last));
     return out;

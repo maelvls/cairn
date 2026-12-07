@@ -146,6 +146,9 @@ cairn comments add <id> "Darker palette in v3 (#3)." --reply <comment-id> --reso
 ```
 
 Leave threads you did not handle open, and say why in a reply when relevant.
+Comments are plain text where bare URLs and `[label](https://…)` become
+links (the viewer shows the label): link what you mention, e.g.
+`[!2128](https://gitlab.com/…/merge_requests/2128)`.
 
 To wait for feedback on something you just published, stream it instead of
 polling `comments list`:
