@@ -5,72 +5,79 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 )
 
-func commentEvent(aid, name, via string) Event {
-	data, _ := json.Marshal(map[string]string{"id": "c1", "via": via})
-	return Event{Name: name, ArtifactID: aid, Data: data}
+// ev is a bus event about comment id (a reply when parent is set), or a
+// database write when name is db.write.
+func ev(name, id, parent, via string) Event {
+	data, _ := json.Marshal(map[string]string{"id": id, "parentId": parent, "via": via})
+	return Event{Name: name, ArtifactID: "a1", Data: data}
 }
 
 func TestPresence_States(t *testing.T) {
 	p := newPresence()
 	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 	p.now = func() time.Time { return now }
-	want := func(state string) {
+	want := func(state string, threads []string, page bool) {
 		t.Helper()
-		if got := p.state("a1").State; got != state {
-			t.Fatalf("state = %s, want %s", got, state)
+		st := p.state("a1")
+		if st.State != state || !slices.Equal(st.Threads, threads) || st.Page != page {
+			t.Fatalf("state = %+v, want %s threads=%v page=%v", st, state, threads, page)
 		}
 	}
 
 	// Nobody watching: browser activity changes nothing.
-	p.observe(commentEvent("a1", "comment.created", "web"))
-	want("offline")
+	p.observe(ev("comment.created", "t1", "", "web"))
+	want("offline", nil, false)
 
 	leave := p.join("a1", "Claude")
-	want("watching")
+	want("watching", nil, false)
 	if got := p.state("a1").Agent; got != "Claude" {
 		t.Fatalf("agent = %q", got)
 	}
 
-	// The browser asks, the agent answers.
-	p.observe(commentEvent("a1", "comment.created", "web"))
-	want("thinking")
+	// Two threads wait, each on its own, oldest first.
+	p.observe(ev("comment.created", "t1", "", "web"))
 	since := p.state("a1").Since
 	now = now.Add(time.Minute)
-	p.observe(commentEvent("a1", "comment.created", "web"))
+	p.observe(ev("comment.created", "t2", "", "web"))
+	p.observe(ev("comment.created", "r1", "t1", "web")) // a follow-up keeps t1's start
+	want("thinking", []string{"t1", "t2"}, false)
 	if got := p.state("a1").Since; !got.Equal(since) {
-		t.Fatalf("a second comment moved since from %s to %s", since, got)
+		t.Fatalf("since moved from %s to %s", since, got)
 	}
-	p.observe(commentEvent("a1", "comment.resolved", "api")) // says nothing
-	want("thinking")
-	p.observe(commentEvent("a1", "comment.created", "api"))
-	want("watching")
+	p.observe(ev("comment.created", "a1r", "t2", "api")) // the agent answers t2
+	want("thinking", []string{"t1"}, false)
+	p.observe(ev("comment.created", "top", "", "api")) // a new agent thread answers nothing
+	want("thinking", []string{"t1"}, false)
+	p.observe(ev("comment.resolved", "t1", "", "web")) // resolved, whoever did it
+	want("watching", nil, false)
 
 	// Database writes: from the page, then the agent's answer.
-	p.observe(commentEvent("a1", "db.write", "web"))
-	want("thinking")
-	p.observe(commentEvent("a1", "db.write", "mcp"))
-	want("watching")
+	p.observe(ev("db.write", "", "", "web"))
+	want("thinking", nil, true)
+	p.observe(ev("db.write", "", "", "mcp"))
+	want("watching", nil, false)
 
 	// Reopening counts only when done in the browser.
-	p.observe(commentEvent("a1", "comment.reopened", "api"))
-	want("watching")
-	p.observe(commentEvent("a1", "comment.reopened", "web"))
-	want("thinking")
+	p.observe(ev("comment.reopened", "t1", "", "api"))
+	want("watching", nil, false)
+	p.observe(ev("comment.reopened", "t1", "", "web"))
+	want("thinking", []string{"t1"}, false)
 
 	// Thinking never sticks.
 	now = now.Add(thinkingTimeout)
-	want("watching")
+	want("watching", nil, false)
 
 	// A re-armed watcher reconnects within the grace period; past it, gone.
 	leave()
 	leave() // idempotent
-	want("watching")
+	want("watching", nil, false)
 	now = now.Add(presenceGrace)
-	want("offline")
+	want("offline", nil, false)
 
 	// Other artifacts are unaffected.
 	if got := p.state("a2").State; got != "offline" {
@@ -115,7 +122,7 @@ func TestPresence_HTTP(t *testing.T) {
 	}
 
 	// What the browser sends: the session cookie, no bearer token.
-	browser := func(path string, body any, wantStatus int) {
+	browser := func(path string, body any, wantStatus int) (out struct{ ID string }) {
 		t.Helper()
 		b, _ := json.Marshal(body)
 		req, _ := http.NewRequest("POST", ts.URL+path, bytes.NewReader(b))
@@ -125,18 +132,20 @@ func TestPresence_HTTP(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		defer resp.Body.Close()
 		if resp.StatusCode != wantStatus {
 			t.Fatalf("browser POST %s: %d, want %d", path, resp.StatusCode, wantStatus)
 		}
+		json.NewDecoder(resp.Body).Decode(&out)
+		return out
 	}
-	browser("/api/artifacts/"+aid+"/comments", map[string]string{"body": "make it darker"}, http.StatusCreated)
-	if p := state(); p.State != "thinking" || p.Since.IsZero() {
-		t.Fatalf("after a browser comment: %+v", p)
+	c := browser("/api/artifacts/"+aid+"/comments", map[string]string{"body": "make it darker"}, http.StatusCreated)
+	if p := state(); p.State != "thinking" || p.Since.IsZero() || !slices.Equal(p.Threads, []string{c.ID}) {
+		t.Fatalf("after a browser comment %s: %+v", c.ID, p)
 	}
 
 	// The agent's reply, with the CLI.
-	admin.mustDo("POST", "/api/artifacts/"+aid+"/comments", map[string]any{"body": "done"}, nil, http.StatusCreated)
+	admin.mustDo("POST", "/api/artifacts/"+aid+"/comments", map[string]any{"body": "done", "parentId": c.ID}, nil, http.StatusCreated)
 	if p := state(); p.State != "watching" {
 		t.Fatalf("after the agent's reply: %+v", p)
 	}

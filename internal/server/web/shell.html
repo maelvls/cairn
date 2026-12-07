@@ -137,6 +137,17 @@
   .vtag:hover{color:var(--text); border-color:var(--line-strong)}
   .thread footer{display:flex; gap:.3rem; padding:.4rem .6rem; border-top:1px solid var(--line-soft); background:var(--bg-panel)}
   .thread .resolvedby{font-family:var(--mono); font-size:10.5px; color:var(--accent); padding:.4rem .8rem 0}
+  /* The agent writing a reply: a pending reply with three bouncing dots. */
+  .typing{display:flex; align-items:center; gap:.45rem; padding:.6rem .8rem .7rem 1.6rem; border-top:1px solid var(--line-soft)}
+  .typing b{font-size:13px; font-weight:600}
+  .dots{display:inline-flex; gap:4px; padding:7px 9px; border-radius:10px; background:var(--bg-hover)}
+  .dots i{width:5px; height:5px; border-radius:50%; background:var(--muted); animation:dots 1.3s ease-in-out infinite}
+  .dots i:nth-child(2){animation-delay:.18s}
+  .dots i:nth-child(3){animation-delay:.36s}
+  @keyframes dots{0%,60%,100%{transform:none; opacity:.35} 30%{transform:translateY(-3px); opacity:1}}
+  .agentline{display:flex; align-items:center; gap:.5rem; padding:0 1.1rem .8rem; font-family:var(--mono); font-size:11px; color:var(--accent)}
+  .agentline .dot{width:6px; height:6px; border-radius:50%; background:currentColor; flex:none}
+  .agentline.thinking .dot{animation:presence-beat 1s ease-in-out infinite}
   .composer{position:sticky; bottom:0; padding:.8rem 1.1rem; background:var(--bg-panel); border-top:1px solid var(--line); display:grid; gap:.5rem}
   .composer .row{display:flex; align-items:center; gap:.5rem}
   .composer textarea{min-height:3.6rem}
@@ -289,6 +300,7 @@
     // Source tab: compare with 'prev' (the version before), 'none' or a
     // version id; list only the files that differ.
     compare: 'prev', onlyChanged: false,
+    presence: {state: 'offline'}, // GET …/presence: is an agent watching, which threads wait for it
   };
   const base = '/api/artifacts/' + S.a.id;
   const latest = () => S.versions[0];
@@ -759,9 +771,15 @@
     if (!me || document.hidden) return;
     let p;
     try { p = await api(base + '/presence'); } catch { return; }
-    const key = [p.state, p.agent, p.since].join('|');
+    const key = JSON.stringify(p);
     if (key === presenceKey) return;
     presenceKey = key;
+    const prev = S.presence;
+    S.presence = p;
+    paintTyping();
+    // A thread stopped waiting: the agent's reply is in, show it now
+    // rather than at the next comments poll.
+    if ((prev.threads || []).some(id => !(p.threads || []).includes(id))) refreshComments();
     presenceEl.hidden = p.state === 'offline';
     if (presenceEl.hidden) return;
     const name = p.agent || 'An agent', thinking = p.state === 'thinking';
@@ -772,6 +790,34 @@
       ? `${name} is thinking: working on what was done here ${ago(p.since)}. It answers in the comments or in the page.`
       : `${name} is watching: it reacts to comments here as they are posted, and the page reloads after each change.`;
     presenceEl.setAttribute('aria-label', presenceEl.title);
+  }
+
+  // In the Comments tab, like a chat: "Claude ···" at the end of each thread
+  // waiting for the agent, and a line above the composer saying it listens.
+  // Declarations, not consts: the panel can render before this line runs.
+  function agentName() { return S.presence.agent || 'Agent'; }
+  function typingRow() {
+    return h('div.typing', {role: 'status', 'aria-label': agentName() + ' is writing a reply'},
+      avatar(agentName()), h('b', agentName()), h('span.dots', {'aria-hidden': 'true'}, h('i'), h('i'), h('i')));
+  }
+  function agentLine() {
+    const p = S.presence;
+    if (p.state === 'offline') return h('div.agentline', {id: 'agentline', hidden: true});
+    const n = agentName();
+    const text = p.page ? `${n} is working on a request from the page…`
+      : p.threads?.length ? `${n} is thinking…`
+      : `${n} is watching: it answers here`;
+    return h('div.agentline' + (p.state === 'thinking' ? '.thinking' : ''), {id: 'agentline', role: 'status'}, h('span.dot'), text);
+  }
+  function paintTyping() {
+    if (S.tab !== 'comments') return;
+    const waiting = new Set(S.presence.threads || []);
+    for (const el of document.querySelectorAll('#pane .thread[data-thread]')) {
+      const row = el.querySelector(':scope > .typing');
+      if (waiting.has(el.dataset.thread) && !row) el.querySelector(':scope > .resolvedby, :scope > footer').before(typingRow());
+      else if (!waiting.has(el.dataset.thread) && row) row.remove();
+    }
+    document.getElementById('agentline')?.replaceWith(agentLine());
   }
   if (me) {
     refreshPresence();
@@ -808,13 +854,14 @@
         h('p', S.cfilter === 'resolved' ? 'No resolved threads.' : roots.length ? 'No open threads: all caught up.' : 'No comments yet. Leave the first one below.')));
     }
     for (const root of shown) list.append(thread(root, replies(root.id)));
-    frag.append(list, composer(null));
+    frag.append(list, agentLine(), composer(null));
     return frag;
   }
 
   function thread(root, replies) {
-    const el = h('div.thread' + (root.resolvedAt ? '.resolved' : ''));
+    const el = h('div.thread' + (root.resolvedAt ? '.resolved' : ''), {'data-thread': root.id});
     el.append(comment(root), ...replies.map(comment));
+    if (S.presence.threads?.includes(root.id)) el.append(typingRow());
     if (root.resolvedAt) {
       const by = S.dir.get(root.resolvedBy);
       el.append(h('div.resolvedby', `✓ resolved${by ? ' by ' + userLabel(by) : ''} ${ago(root.resolvedAt)}`));

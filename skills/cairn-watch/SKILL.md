@@ -53,11 +53,13 @@ the publish, comments and database commands this one relies on.
    watching" while the monitor runs (`--as <name>` to show another name).
 
 The viewer turns that into a pulsing "Claude is thinking…" as soon as
-something done in the browser reaches you (a comment, reply, edit, reopened
-thread or database write), and back to "watching" at your first comment or
-database write made with the CLI (or after 10 minutes). So reply last, once
-the change is pushed, and always reply or write back, even to say you did
-nothing: otherwise the page says you are still thinking.
+something done in the browser reaches you, and shows "Claude ···" (a typing
+indicator) at the end of each thread waiting for you. A thread stops waiting
+when you reply in it (`--reply <thread-id>`; a new thread does not count) or
+it is resolved; a database write from the page, when you write to the
+database. Either way, after 10 minutes at most. So reply last, once the
+change is pushed, and reply in every thread you handled, even to say you did
+nothing: otherwise the page says you are still writing.
 
 The session must stay alive for this to work (a background job, or a
 terminal left open): say so if the user seems about to close it.

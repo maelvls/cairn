@@ -102,11 +102,13 @@ node internal/server/web/ui_diff_test.mjs   # ui.diffLines/ui.hunks (viewer sour
   writes, on top of `cairn watch` (`cmd/cairn/watch.go`, also `cairn pull`).
   Keep its line format in sync with the command.
 - `internal/server/presence.go` — agent presence shown in the viewer's
-  toolbar: `cairn watch` opens the comments stream with `?agent=<name>`;
-  browser activity (`via` web, db writes included: `handlers_db.go` puts
-  `via` in the context for the write hook) makes it "thinking" until the
-  agent writes a comment or to the database (`via` api/mcp). In memory,
-  inferred from bus events; `GET /api/artifacts/{id}/presence`.
+  toolbar and as typing indicators in the Comments tab: `cairn watch` opens
+  the comments stream with `?agent=<name>`; browser activity (`via` web, db
+  writes included: `handlers_db.go` puts `via` in the context for the write
+  hook) makes its thread (or the page, for db writes) wait until an agent
+  replies in that thread / writes to the database (`via` api/mcp), or the
+  thread is resolved. In memory, inferred from bus events;
+  `GET /api/artifacts/{id}/presence` lists the waiting threads.
 
 ## Invariants worth keeping
 
