@@ -1,6 +1,6 @@
 ---
 name: cairn-watch
-description: Stay attached to a Cairn artifact and react live to what people do on it in the browser — comments (answer, change the page and republish, resolve) and writes to its shared database (requests the page queues for Claude) — the way Claude Artifacts send comments to Claude. Use when asked to watch, follow, babysit or "react to" an artifact, to "listen to my comments" or "wait for feedback" on one, to keep iterating on an artifact from the comments, or to make a page whose buttons or forms ask Claude to do something.
+description: Stay attached to a Cairn artifact (or to all of them at once) and react live to what people do on it in the browser — comments (answer, change the page and republish, resolve) and writes to its shared database (requests the page queues for Claude) — the way Claude Artifacts send comments to Claude. Use when asked to watch, follow, babysit or "react to" an artifact or all artifacts (invoked with no artifact, it watches every one), to "listen to my comments" or "wait for feedback" on one, to keep iterating on an artifact from the comments, or to make a page whose buttons or forms ask Claude to do something.
 ---
 
 # Reacting live to a Cairn artifact
@@ -10,6 +10,23 @@ artifact in their browser. Feed it to Claude Code's **Monitor** tool: each
 line arrives in this session as a notification, so you react within seconds,
 with no polling and no `/loop`. Load the `cairn-artifact` skill too: it has
 the publish, comments and database commands this one relies on.
+
+**No artifact given** (`/cairn-watch` alone, or "watch all my artifacts"):
+watch every artifact with one monitor, `cairn watch` without an artifact.
+It prints one `watching …` line per artifact, picks up artifacts created
+while it runs (within 30 s), and puts the artifact on every event line (the
+`ready` line, printed once every artifact's stream is connected, names
+none):
+
+```
+[ev 5f3a9c1e.11] ready: caught up, new events follow
+[ev 5f3a9c1e.12] guestbook (5f0c…): comment 94bf… by Ann on index.html: make it darker
+```
+
+Do the steps below the same way, with these differences: catch up on every
+artifact (`cairn artifact list`, then `cairn comments list <id>` on each);
+learn what a page is for, and pull its source, only when something happens
+on it, not up front; and act on the artifact named in each line.
 
 ## Start
 
@@ -40,16 +57,18 @@ the publish, comments and database commands this one relies on.
 
    ```
    Monitor(command: "cairn watch <id>", description: "cairn <name>: comments and db", timeout_ms: 1800000)
+   Monitor(command: "cairn watch", description: "cairn: all artifacts", timeout_ms: 1800000)
    ```
 
    A monitor lives 30 minutes at most. When it expires, arm it again right
    away with `--last-event-id <id>`, `id` being the last `[ev id]` you saw
    (like `5f3a9c1e.17`; the `ready` line printed once connected has one
-   too): the new monitor first prints what happened in between. The server
-   keeps only its last 1000 events, and none from before it restarted, so
-   after a long gap or a restart (a different prefix before the dot) catch
-   up with `cairn comments list <id>` as in step 2. Keep doing it until the
-   user says to stop, then `TaskStop` the monitor.
+   too): the new monitor first prints what happened in between. Event ids
+   are shared by all artifacts, so this works for `cairn watch` alone too.
+   The server keeps only its last 1000 events, and none from before it
+   restarted, so after a long gap or a restart (a different prefix before
+   the dot) catch up with `cairn comments list <id>` as in step 2. Keep
+   doing it until the user says to stop, then `TaskStop` the monitor.
 
 5. **Tell the user** in one line that you are watching, with the viewer URL
    (`<host>/shared/<id>`): they comment there, and the page reloads by

@@ -29,15 +29,35 @@ func withVia(r *http.Request, via string) *http.Request {
 }
 
 // requestVia is how a request reached the API: "mcp" (an MCP tool), "api"
-// (a bearer token: the CLI, scripts) or "web" (the session cookie).
+// (a bearer token or an X-Cairn-Agent header: the CLI, scripts) or "web"
+// (the session cookie, or no credentials at all in local mode). The agent
+// header counts because in local mode the CLI sends no token: without it,
+// an agent's replies would look like the browser's.
 func requestVia(r *http.Request) string {
 	if v, ok := r.Context().Value(viaCtxKey).(string); ok {
 		return v
 	}
-	if r.Header.Get("Authorization") != "" {
+	if r.Header.Get("Authorization") != "" || strings.TrimSpace(r.Header.Get(agentHeader)) != "" {
 		return "api"
 	}
 	return "web"
+}
+
+// agentHeader names the agent a CLI or API call acts for ("Claude"): agents
+// use their person's account, and this keeps their comments apart.
+const agentHeader = "X-Cairn-Agent"
+
+// requestAgent is the agent behind a request: the X-Cairn-Agent header,
+// trimmed like a watcher's name; empty for the browser (a person, always).
+func requestAgent(r *http.Request) string {
+	if requestVia(r) == "web" {
+		return ""
+	}
+	n := strings.Join(strings.Fields(r.Header.Get(agentHeader)), " ")
+	if rs := []rune(n); len(rs) > maxAgentName {
+		n = string(rs[:maxAgentName])
+	}
+	return n
 }
 
 func (s *Server) handleListComments(w http.ResponseWriter, r *http.Request) {
@@ -134,7 +154,7 @@ func (s *Server) handleCreateComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "only a thread's first comment can have an anchor, not a reply")
 		return
 	}
-	c := &store.Comment{ArtifactID: a.ID, UserID: u.ID, Via: requestVia(r), Body: body, Anchor: anchor}
+	c := &store.Comment{ArtifactID: a.ID, UserID: u.ID, Via: requestVia(r), Agent: requestAgent(r), Body: body, Anchor: anchor}
 	if req.ParentID != "" {
 		parent, err := s.store.CommentByID(a.ID, req.ParentID)
 		if err != nil {
@@ -161,7 +181,7 @@ func (s *Server) handleCreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	if c.ParentID != "" {
 		// A reply reopens a resolved thread: there is something new to read.
-		s.store.ResolveComment(a.ID, c.ParentID, "")
+		s.store.ResolveComment(a.ID, c.ParentID, "", "")
 	}
 	s.log.Info("comment added", "artifact", a.ID, "comment", c.ID, "via", c.Via, "by", u.Email)
 	s.notifyComment(a, u, c)
@@ -204,7 +224,7 @@ func (s *Server) handleUpdateComment(w http.ResponseWriter, r *http.Request) {
 		if *req.Resolved {
 			by = u.ID
 		}
-		if err := s.store.ResolveComment(a.ID, root, by); err != nil {
+		if err := s.store.ResolveComment(a.ID, root, by, requestAgent(r)); err != nil {
 			s.writeStoreError(w, err, "comment")
 			return
 		}

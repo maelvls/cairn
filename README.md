@@ -329,6 +329,8 @@ Set two environment variables and every command works headlessly:
 ```sh
 export CAIRN_HOST=https://cairn.example.com
 export CAIRN_API_KEY=cairn_xxxxxxxx_yyyyyyyy    # from the admin UI
+export CAIRN_AGENT=Claude   # optional: the viewer's chat shows comments as from "Claude", not the key's owner
+                            # (the default inside Claude Code, which sets CLAUDECODE=1)
 
 cairn whoami --json
 cairn artifact list --json
@@ -386,7 +388,9 @@ for Claude in its database. While it watches, the viewer's toolbar says
 "Claude is watching", and pulses "Claude is thinking…" from the moment a
 comment or database write from the browser reaches it until Claude writes
 back. `cairn pull <artifact> <dir>` downloads a version's published files
-when the source is not on the machine.
+when the source is not on the machine. `cairn watch` without an artifact
+watches all of them at once (and the ones created while it runs), naming
+the artifact on each line.
 
 ## MCP
 
