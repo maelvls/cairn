@@ -60,7 +60,8 @@ node internal/server/web/ui_diff_test.mjs   # ui.diffLines/ui.hunks (viewer sour
   of the page, stored as JSON, picked in the viewer's same-origin frame;
   `agent`/`resolved_agent` come from the `X-Cairn-Agent` header the CLI sends
   (`CAIRN_AGENT`, else "Claude" under Claude Code), because agents use a
-  person's account). The viewer shows them as a chat: conversations by last
+  person's account; the header also makes a request `api`, since in local
+  mode the CLI sends no token). The viewer shows them as a chat: conversations by last
   activity, resolved = "done", never hidden.
   `notify.go` — comment notifications over ntfy: per-user topic
   (`users.ntfy_topic`, `/api/me/settings`), recipients from

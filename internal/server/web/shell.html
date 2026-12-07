@@ -829,7 +829,16 @@
   let chatTick = 0;
   if (me) setInterval(() => { if (S.tab === 'comments' || ++chatTick % 3 === 0) refreshComments(); }, 3500);
 
+  // A re-render replaces the boxes: never under an IME composition, which
+  // it would break; the composition's end catches up.
+  let composing = false, chatStale = false;
+  document.addEventListener('compositionstart', e => { if (e.target.closest?.('#pane')) composing = true; });
+  document.addEventListener('compositionend', () => {
+    composing = false;
+    if (chatStale) { chatStale = false; if (S.tab === 'comments') rerenderChat(); }
+  });
   function rerenderChat() {
+    if (composing) { chatStale = true; return; }
     const pane = document.getElementById('pane');
     const drafts = new Map();
     for (const ta of pane.querySelectorAll('textarea[data-draft]')) if (ta.value) drafts.set(ta.dataset.draft, ta.value);
@@ -902,7 +911,7 @@
     }
     document.getElementById('agentline')?.replaceWith(agentLine());
     const ta = document.querySelector('#pane .newchat textarea');
-    if (ta && !S.anchor) ta.placeholder = newPlaceholder(null);
+    if (ta && !S.anchor) { ta.placeholder = newPlaceholder(null); ta.setAttribute('aria-label', ta.placeholder); }
   }
   if (me) {
     refreshPresence();
@@ -1010,7 +1019,7 @@
 
   function message(c, prev) {
     const s = sender(c), mine = isMine(c);
-    const cont = prev && sender(prev).name === s.name && isMine(prev) === mine &&
+    const cont = prev && sender(prev).name === s.name && prev.userId === c.userId && isMine(prev) === mine &&
       new Date(c.createdAt) - new Date(prev.createdAt) < 10 * 60e3;
     const v = S.versions.length > 1 && S.versions.find(x => x.id === c.versionId);
     const actions = c.userId === me.id || me.isAdmin ? h('button.btn.ghost', {'aria-label': 'Message actions', onclick: e => menu(e.currentTarget, [
@@ -1034,19 +1043,29 @@
 
   // chatBox is a growing one-line input: Enter sends, Shift+Enter starts a
   // new line. key names its draft for rerenderChat.
+  // A poll can re-render the chat while a message is sending: sending keeps
+  // the new box locked too, and a failure puts the text back in whichever
+  // box has its key by then.
+  const sending = new Set();
   function chatBox({key, placeholder, onSend, tools = []}) {
     const send = h('button.btn.send', {title: 'Send (Enter)', 'aria-label': 'Send', disabled: true, onclick: () => submit()}, icon('send'));
-    const ta = h('textarea', {rows: 1, placeholder, 'aria-label': placeholder, 'data-draft': key,
+    const ta = h('textarea', {rows: 1, placeholder, 'aria-label': placeholder, 'data-draft': key, readOnly: sending.has(key),
       oninput: () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 192) + 'px'; send.disabled = !ta.value.trim(); },
       onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } },
     });
     async function submit() {
       const body = ta.value.trim();
-      if (!body || ta.readOnly) return;
+      if (!body || sending.has(key)) return;
+      sending.add(key);
       ta.readOnly = true; send.disabled = true;
       ta.value = ''; // before the re-render, which would keep it as a draft
-      try { await onSend(body); } catch (e) { ta.value = body; fail(e); }
-      ta.readOnly = false; ta.dispatchEvent(new Event('input'));
+      let failed = null;
+      try { await onSend(body); } catch (e) { failed = e; }
+      sending.delete(key);
+      const box = document.querySelector(`#pane textarea[data-draft="${CSS.escape(key)}"]`) || ta;
+      box.readOnly = false;
+      if (failed) { if (!box.value) box.value = body; fail(failed); }
+      box.dispatchEvent(new Event('input'));
     }
     return h('div.chatinput', ta, ...tools, send);
   }

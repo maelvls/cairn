@@ -879,10 +879,18 @@ func printCommentEvent(e *client.CommentEvent) {
 		} else {
 			fmt.Printf("%s  %s commented [%s]:\n  %s\n", at, who, cm.ID, strings.ReplaceAll(cm.Body, "\n", "\n  "))
 		}
+	// The thread's byline is not who resolved or reopened it: name the
+	// agent that resolved it when there is one, else (as before agent names)
+	// the thread's account.
 	case "comment.resolved":
+		if cm.ResolvedAgent != "" {
+			who = cm.ResolvedAgent
+		} else {
+			who = cm.Author
+		}
 		fmt.Printf("%s  %s resolved [%s]\n", at, who, cm.ID)
 	case "comment.reopened":
-		fmt.Printf("%s  %s reopened [%s]\n", at, who, cm.ID)
+		fmt.Printf("%s  %s reopened [%s]\n", at, cm.Author, cm.ID)
 	case "comment.updated":
 		fmt.Printf("%s  %s edited [%s]:\n  %s\n", at, who, cm.ID, strings.ReplaceAll(cm.Body, "\n", "\n  "))
 	default:

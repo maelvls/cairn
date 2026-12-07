@@ -49,3 +49,30 @@ func TestCommentAgents(t *testing.T) {
 		t.Fatalf("resolved by Bob: %+v", root)
 	}
 }
+
+// In local mode the CLI sends no token: its agent header still names the
+// agent, and makes the comment an API one, not the browser's.
+func TestCommentAgentsLocalMode(t *testing.T) {
+	base := localServer(t)
+	claude := client.New(base, "")
+	claude.Agent = "Claude"
+	a, err := claude.CreateArtifact("x", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := claude.AddComment(a.ID, "done", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Agent != "Claude" || c.Via != "api" {
+		t.Fatalf("local agent comment: %+v", c)
+	}
+	person := client.New(base, "")
+	c, err = person.AddComment(a.ID, "thanks", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Agent != "" || c.Via != "web" {
+		t.Fatalf("local person comment: %+v", c)
+	}
+}

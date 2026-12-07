@@ -29,12 +29,15 @@ func withVia(r *http.Request, via string) *http.Request {
 }
 
 // requestVia is how a request reached the API: "mcp" (an MCP tool), "api"
-// (a bearer token: the CLI, scripts) or "web" (the session cookie).
+// (a bearer token or an X-Cairn-Agent header: the CLI, scripts) or "web"
+// (the session cookie, or no credentials at all in local mode). The agent
+// header counts because in local mode the CLI sends no token: without it,
+// an agent's replies would look like the browser's.
 func requestVia(r *http.Request) string {
 	if v, ok := r.Context().Value(viaCtxKey).(string); ok {
 		return v
 	}
-	if r.Header.Get("Authorization") != "" {
+	if r.Header.Get("Authorization") != "" || strings.TrimSpace(r.Header.Get(agentHeader)) != "" {
 		return "api"
 	}
 	return "web"
