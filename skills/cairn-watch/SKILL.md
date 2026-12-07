@@ -115,8 +115,11 @@ For each `comment`, `reply`, `edited` or `reopened` line:
      leave the thread open.
    - **Not for you** (people talking to each other) — do nothing.
 3. Write replies like a colleague in the comment's language: what changed,
-   in one or two sentences. Several comments arriving together: handle
-   them all, then push once.
+   in one or two sentences. Link every merge request, ticket, doc, commit
+   or thread you mention, as `[label](https://…)`: the viewer shows the
+   label only (`[!2128](https://gitlab.com/…/merge_requests/2128)` reads
+   "!2128"). It renders no other Markdown. Several comments arriving
+   together: handle them all, then push once.
 4. Say in one line in the session what you did, so someone reading it later
    follows along.
 
