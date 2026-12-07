@@ -27,8 +27,9 @@ import (
 
 // Event is one thing that happened on the server, as it travels through the
 // bus. Name is the dotted event type (e.g. "comment.created"), Data its
-// payload. ID is monotonic within one Server process: clients use it as the
-// SSE Last-Event-ID so a reconnect skips what they already saw.
+// payload. ID is monotonic within one Server process; SSE clients resume
+// with the cursor of the last event they saw (EventBus.cursor), which also
+// names the process.
 type Event struct {
 	ID         string          `json:"id"`
 	Name       string          `json:"name"`
@@ -90,8 +91,8 @@ func NewEventBus() *EventBus {
 }
 
 // nextEventID returns a fresh, monotonically increasing string id. It is
-// process-local and resets on restart, which is fine for Last-Event-ID
-// hinting — a new process starts the stream fresh.
+// process-local and resets on restart: SSE clients resume with a cursor
+// (see resume), which names the process too.
 func (b *EventBus) nextEventID() string {
 	return strconv.FormatUint(b.nextID.Add(1), 10)
 }
@@ -136,7 +137,12 @@ func (b *EventBus) Publish(e Event, topics ...string) Event {
 	}
 	if e.ID == "" && slices.Contains(topics, allEventsTopic) {
 		// The id is taken under the log's lock, so the log is in id order.
+		// Subscribers get the event under it too, so that they get logged
+		// events in id order as well: an SSE client resuming after the last
+		// id it got then misses none. Delivery never blocks, so this holds
+		// the lock no longer than a few channel sends.
 		b.logMu.Lock()
+		defer b.logMu.Unlock()
 		seq := b.nextID.Add(1)
 		e.ID = strconv.FormatUint(seq, 10)
 		b.log = append(b.log, loggedEvent{seq: seq, Event: e})
@@ -151,7 +157,6 @@ func (b *EventBus) Publish(e Event, topics ...string) Event {
 			default:
 			}
 		}
-		b.logMu.Unlock()
 	}
 	if e.ID == "" {
 		e.ID = b.nextEventID()
@@ -230,6 +235,44 @@ func (b *EventBus) start(cursor *string, maxAge time.Duration) (pos uint64, trun
 		}
 	}
 	return pos, truncated
+}
+
+// headSeq is the last logged event's seq: where a reader that has seen
+// nothing yet resumes from.
+func (b *EventBus) headSeq() uint64 {
+	b.logMu.Lock()
+	defer b.logMu.Unlock()
+	return b.head
+}
+
+// resume is where an SSE client resuming with this Last-Event-ID begins:
+// after the event it names. The id is a cursor (what the streams send as
+// their SSE id) or, from older clients, a bare event id, taken to be this
+// process's. An id from another process (another epoch, or a bare id past
+// the head: ids restart from 1 with the process) saw none of this
+// process's events, so it begins at the start of the log. ok is false for
+// an id that parses as neither: the client begins now, as without one.
+//
+// A bare id can't say which process it is from: one from before a restart
+// that is not past the head is taken for this process's, and the client
+// begins at that id of this process, skipping its events up to there. Only
+// cursors avoid that; bare ids stay accepted for clients and scripts that
+// kept one (`--last-event-id 12`).
+func (b *EventBus) resume(lastEventID string) (pos uint64, ok bool) {
+	b.logMu.Lock()
+	defer b.logMu.Unlock()
+	epoch, n, found := strings.Cut(lastEventID, ".")
+	if !found {
+		epoch, n = b.epoch, lastEventID
+	}
+	seq, err := strconv.ParseUint(n, 10, 64)
+	switch {
+	case err != nil || epoch == "":
+		return 0, false
+	case epoch != b.epoch || seq > b.head:
+		return 0, true
+	}
+	return seq, true
 }
 
 // after returns the logged events after pos that match, at most limit (0:

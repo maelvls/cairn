@@ -9,6 +9,21 @@ import (
 	"github.com/aloisdeniel/cairn/internal/store"
 )
 
+// sameOriginFrames lets only the server's own pages frame its responses (the
+// viewer frames artifact pages), so that no other site can show the admin
+// page, the viewer or an artifact under a decoy and have the user click
+// through it (clickjacking). That matters most in local mode, where every
+// request acts as the user without a cookie. Handlers needing a stricter
+// policy set their own header, which replaces this one.
+func sameOriginFrames(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "frame-ancestors 'self'")
+		h.Set("X-Frame-Options", "SAMEORIGIN") // for browsers without CSP 2
+		next.ServeHTTP(w, r)
+	})
+}
+
 // paginate applies optional ?limit= and ?offset= query parameters to a list
 // response.
 func paginate[T any](r *http.Request, items []T) []T {

@@ -274,7 +274,8 @@ POST   /api/artifacts/{id}/resources        {type, value}
 DELETE /api/artifacts/{id}/resources/{rid}
 GET    /api/artifacts/{id}/comments         ?status=open|resolved (default: all), oldest first
 GET    /api/artifacts/{id}/comments/stream  SSE: live stream of comment.created|resolved|reopened|updated
-                                            events; keepalive ": ping" every 15 s; Last-Event-ID supported
+                                            and db.write events; keepalive ": ping" every 15 s;
+                                            Last-Event-ID (an event's SSE id) replays what was missed first
 POST   /api/artifacts/{id}/comments         {body, parentId, versionId, anchor}
                                             anchor (thread roots only): {selector, quote ≤ 300 chars, path}
 PATCH  /api/artifacts/{id}/comments/{cid}   {body} (author) and/or {resolved}

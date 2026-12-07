@@ -185,7 +185,7 @@ func (s *Server) handleCreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("comment added", "artifact", a.ID, "comment", c.ID, "via", c.Via, "by", u.Email)
 	s.notifyComment(a, u, c)
-	s.publishCommentEvent("comment.created", a, c)
+	s.publishCommentEvent("comment.created", a, c, requestVia(r))
 	writeJSON(w, http.StatusCreated, c)
 }
 
@@ -239,28 +239,40 @@ func (s *Server) handleUpdateComment(w http.ResponseWriter, r *http.Request) {
 		if !*req.Resolved {
 			name = "comment.reopened"
 		}
-		s.publishCommentEvent(name, a, c)
+		s.publishCommentEvent(name, a, c, requestVia(r))
 	} else if req.Body != nil {
-		s.publishCommentEvent("comment.updated", a, c)
+		s.publishCommentEvent("comment.updated", a, c, requestVia(r))
 	}
 	writeJSON(w, http.StatusOK, c)
 }
 
 // publishCommentEvent broadcasts a comment change on the event bus so the
-// SSE endpoint and MCP webhook deliverer can push it to listeners. A failure
-// to encode the payload (shouldn't happen for a well-formed Comment) is
-// swallowed: the API response is the source of truth.
-func (s *Server) publishCommentEvent(name string, a *store.Artifact, c *store.Comment) {
+// SSE endpoint and MCP webhook deliverer can push it to listeners. via is
+// how the request making the change reached the API (requestVia); the
+// comment's own Via says how it was created. A failure to encode the
+// payload (shouldn't happen for a well-formed Comment) is swallowed: the
+// API response is the source of truth.
+func (s *Server) publishCommentEvent(name string, a *store.Artifact, c *store.Comment, via string) {
 	if s.bus == nil {
 		return
 	}
-	data, err := json.Marshal(c)
+	var payload any = c
+	if name == "comment.updated" {
+		// Who edited, for watchers that tell the browser's feedback from
+		// the agent's own edits.
+		payload = struct {
+			*store.Comment
+			EditedVia string `json:"editedVia"`
+		}{c, via}
+	}
+	data, err := json.Marshal(payload)
 	if err != nil {
 		s.log.Warn("event marshal", "event", name, "artifact", a.ID, "comment", c.ID, "err", err)
 		return
 	}
-	e := s.bus.Publish(Event{Name: name, ArtifactID: a.ID, Data: data}, artifactTopic(a.ID), allEventsTopic)
-	s.presence.observe(e)
+	e := Event{Name: name, ArtifactID: a.ID, Data: data}
+	s.presence.observe(e, via)
+	s.bus.Publish(e, artifactTopic(a.ID), allEventsTopic)
 }
 
 func (s *Server) handleDeleteComment(w http.ResponseWriter, r *http.Request) {
@@ -277,6 +289,11 @@ func (s *Server) handleDeleteComment(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.DeleteComment(a.ID, c.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.writeStoreError(w, err, "comment")
 		return
+	}
+	if c.ParentID == "" {
+		// The thread is gone with its root: nobody waits for an answer in
+		// it any more. (A deleted reply leaves its thread as it was.)
+		s.presence.forget(a.ID, c.ID)
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

@@ -2,9 +2,53 @@ package server
 
 import (
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 )
+
+// Concurrent publishers: subscribers still get logged events in id order,
+// what SSE clients resuming after the last id they got rely on.
+func TestEventBus_DeliversInIDOrder(t *testing.T) {
+	bus := NewEventBus()
+	ch, cancel := bus.Subscribe(artifactTopic("a1"))
+	defer cancel()
+	const writers, each = 8, 200
+	var wg sync.WaitGroup
+	for range writers {
+		wg.Go(func() {
+			for range each {
+				bus.Publish(Event{Name: "db.write", ArtifactID: "a1"}, artifactTopic("a1"), allEventsTopic)
+			}
+		})
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	// Some events may be dropped (full buffer): order is what counts.
+	var last uint64
+	check := func(e Event) {
+		seq, _ := eventSeq(e)
+		if seq <= last {
+			t.Fatalf("event %d after %d", seq, last)
+		}
+		last = seq
+	}
+	for {
+		select {
+		case e := <-ch:
+			check(e)
+		case <-done:
+			for {
+				select {
+				case e := <-ch:
+					check(e)
+				default:
+					return
+				}
+			}
+		}
+	}
+}
 
 func TestEventBus_PublishToSubscriber(t *testing.T) {
 	bus := NewEventBus()

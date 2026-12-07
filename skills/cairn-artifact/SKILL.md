@@ -158,9 +158,10 @@ cairn comments watch <id>           # one line per new comment, reply, resolve, 
 cairn comments watch <id> --json    # one JSON object per line
 ```
 
-It reconnects by itself (backoff up to 30 s); `--last-event-id <id>` resumes
-after a known event (ids reset when the server restarts: the stream then
-just starts fresh). To stay attached and react to comments and database
+It reconnects by itself (backoff up to 30 s); `--last-event-id <id>` (an
+event's or the `ready` frame's `cursor` in `--json`) resumes after a known event, first sending
+what happened since among the server's last 1000 events (none from before a
+server restart). To stay attached and react to comments and database
 writes as they happen, load the `cairn-watch` skill (`cairn watch <id>` in
 Claude Code's Monitor tool). Over MCP, the `/mcp` endpoint offers the same as events
 (`events/list`, `events/subscribe`, `comment.created`…).

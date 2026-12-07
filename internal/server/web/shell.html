@@ -620,6 +620,16 @@
     renderTabs();
     const pane = document.getElementById('pane');
     const render = {info: infoPane, comments: commentsPane, data: dataPane, source: sourcePane}[S.tab];
+    // What is typed in the chat survives its re-rendering, whatever asked
+    // for it (a poll, a filter, an edit), and so do the focus and caret.
+    const rechat = S.tab === 'comments' && pane.dataset.tab === 'comments';
+    paneDrafts = new Map();
+    let focus = null;
+    if (rechat) {
+      for (const ta of pane.querySelectorAll('textarea[data-draft]')) if (ta.value) paneDrafts.set(ta.dataset.draft, ta.value);
+      const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('#pane textarea[data-draft]');
+      focus = f && {key: f.dataset.draft, start: f.selectionStart, end: f.selectionEnd};
+    }
     // A re-render keeps the scroll position; another pane starts at the top.
     const top = pane.dataset.tab === S.tab ? pane.scrollTop : 0;
     pane.dataset.tab = S.tab;
@@ -628,7 +638,18 @@
     if (S.tab === 'comments') pane.setAttribute('aria-label', 'Chat'); else pane.removeAttribute('aria-label');
     pane.replaceChildren(render());
     pane.scrollTop = top;
+    if (rechat) {
+      for (const ta of pane.querySelectorAll('textarea[data-draft]')) {
+        if (paneDrafts.has(ta.dataset.draft)) { ta.value = paneDrafts.get(ta.dataset.draft); ta.dispatchEvent(new Event('input')); }
+        if (focus && ta.dataset.draft === focus.key) { ta.focus({preventScroll: true}); ta.setSelectionRange(focus.start, focus.end); }
+      }
+    }
+    paneDrafts = null;
   }
+  // The chat's drafts by box key while it re-renders (commentsPane keeps
+  // the conversations that have one). var, not let: renderPanel can run
+  // before this line.
+  var paneDrafts;
   function openFromHash() {
     const id = location.hash.slice(1);
     if (id && panelTabs().some(t => t.id === id)) openPanel(id);
@@ -809,7 +830,7 @@
   // The comments API seen as a chat: each thread is a conversation, the
   // most recently active first; resolving one marks it done, which never
   // hides it. A poll re-renders it under whatever the user is doing:
-  // drafts, the focused box and the scroll survive (rerenderChat).
+  // drafts, the focused box and the scroll survive (renderPanel).
   const seen = new Set(); // comments already shown: the others fade in
   let seenReady = false;
   const expanded = new Set(); // long conversations shown in full
@@ -839,16 +860,7 @@
   });
   function rerenderChat() {
     if (composing) { chatStale = true; return; }
-    const pane = document.getElementById('pane');
-    const drafts = new Map();
-    for (const ta of pane.querySelectorAll('textarea[data-draft]')) if (ta.value) drafts.set(ta.dataset.draft, ta.value);
-    const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('#pane textarea[data-draft]');
-    const focus = f && {key: f.dataset.draft, start: f.selectionStart, end: f.selectionEnd};
-    renderPanel(); // keeps the scroll
-    for (const ta of pane.querySelectorAll('textarea[data-draft]')) {
-      if (drafts.has(ta.dataset.draft)) { ta.value = drafts.get(ta.dataset.draft); ta.dispatchEvent(new Event('input')); }
-      if (focus && ta.dataset.draft === focus.key) { ta.focus({preventScroll: true}); ta.setSelectionRange(focus.start, focus.end); }
-    }
+    renderPanel(); // keeps the scroll, the drafts and the focus
   }
 
   // ---------------------------------------------------------- presence
@@ -888,7 +900,7 @@
   function agentAvatar(title) { return h('span.avatar.agent', {title, 'aria-hidden': 'true'}, '✳'); }
   function typingRow() {
     const n = agentName();
-    return h('div.msg.agent.typing', {role: 'status', 'aria-label': n + ' is writing a reply'},
+    return h('div.msg.agent.typing', {role: 'status', 'aria-label': n + ' is writing a reply', 'data-agent': n},
       agentAvatar(n), h('div.col', h('div.meta', h('b', n)), h('div.bubble', h('span.dots', {'aria-hidden': 'true'}, h('i'), h('i'), h('i')))));
   }
   function agentLine() {
@@ -908,6 +920,7 @@
       el.classList.toggle('waiting', on);
       if (on && !row) el.querySelector(':scope > .done, :scope > .chatinput').before(typingRow());
       else if (!on && row) row.remove();
+      else if (row && row.dataset.agent !== agentName()) row.replaceWith(typingRow()); // another agent watches now
     }
     document.getElementById('agentline')?.replaceWith(agentLine());
     const ta = document.querySelector('#pane .newchat textarea');
@@ -960,7 +973,9 @@
     const last = r => msgs.get(r.id).at(-1).createdAt;
     const waiting = roots.filter(r => !r.resolvedAt).length;
     if (S.cfilter !== 'open') S.cfilter = 'all';
-    const shown = roots.filter(r => S.cfilter === 'all' || !r.resolvedAt).sort((a, b) => last(b).localeCompare(last(a)));
+    // A conversation with a reply being written stays, even once Waiting
+    // hides it (marked done meanwhile, say): the draft goes with it.
+    const shown = roots.filter(r => S.cfilter === 'all' || !r.resolvedAt || paneDrafts?.has(r.id)).sort((a, b) => last(b).localeCompare(last(a)));
     const frag = document.createDocumentFragment();
     frag.append(composer());
     if (roots.length) {

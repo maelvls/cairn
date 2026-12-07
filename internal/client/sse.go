@@ -89,6 +89,9 @@ func (e *SSEEvent) AsCommentEvent() (*CommentEvent, error) {
 	if c.ID == "" {
 		c.ID = e.ID
 	}
+	if c.Cursor == "" {
+		c.Cursor = e.ID
+	}
 	if c.Name == "" {
 		c.Name = e.Name
 	}
