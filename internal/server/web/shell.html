@@ -574,7 +574,10 @@
     const head = S.tab === 'comments'
       ? [h('h2.ptitle', icon('comment'), 'Comments')]
       : DETAILS.map(t => h('button', {role: 'tab', 'aria-selected': String(S.tab === t.id), onclick: () => openPanel(t.id)}, icon(t.icon), t.label));
-    document.getElementById('tabs').replaceChildren(...head,
+    const tabs = document.getElementById('tabs');
+    // A tablist only while it holds tabs: Comments shows a plain title.
+    if (S.tab === 'comments') tabs.removeAttribute('role'); else tabs.setAttribute('role', 'tablist');
+    tabs.replaceChildren(...head,
       h('span.spacer'), h('button.btn.ghost.icon', {title: 'Close panel', 'aria-label': 'Close panel', onclick: () => openPanel(null)}, icon('x')));
   }
   function renderPanel() {
@@ -584,6 +587,9 @@
     // A re-render keeps the scroll position; another pane starts at the top.
     const top = pane.dataset.tab === S.tab ? pane.scrollTop : 0;
     pane.dataset.tab = S.tab;
+    // A tabpanel only under the Details tabs; Comments has no tab.
+    pane.setAttribute('role', S.tab === 'comments' ? 'region' : 'tabpanel');
+    if (S.tab === 'comments') pane.setAttribute('aria-label', 'Comments'); else pane.removeAttribute('aria-label');
     pane.replaceChildren(render());
     pane.scrollTop = top;
   }
@@ -1436,7 +1442,7 @@
     if (e.key === 'Escape' && picking) { e.preventDefault(); cancelPick(); return; }
     if (e.target.closest('input, textarea, select, dialog') || e.metaKey || e.ctrlKey || e.altKey) return;
     const keys = {i: 'info', c: 'comments', d: 'data', s: 'source'};
-    if (keys[e.key]) togglePanel(keys[e.key]);
+    if (keys[e.key]) openPanel(S.tab === keys[e.key] ? null : keys[e.key]);
     if (e.key === 'Escape' && S.tab) openPanel(null);
     if (e.key === 'r') reloadFrame();
   });
