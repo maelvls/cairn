@@ -819,18 +819,15 @@ func commentsWatch(args []string) error {
 }
 
 // streamComments opens one SSE connection and prints events until it ends,
-// returning the last event id seen so the caller can resume there.
+// returning the cursor of the last event seen so the caller can resume
+// there.
 func streamComments(ctx context.Context, c *client.Client, artifactID, lastEventID string, jsonOut bool) (string, error) {
-	resp, err := c.WatchComments(artifactID, lastEventID, "")
+	// Cancelling ctx (Ctrl-C) cancels the body read.
+	resp, err := c.WatchComments(ctx, artifactID, lastEventID, "")
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
-	// Cancel the body read when ctx is cancelled (Ctrl-C).
-	go func() {
-		<-ctx.Done()
-		resp.Body.Close()
-	}()
 	r := client.NewSSEReader(resp.Body)
 	lastID := lastEventID
 	for {
@@ -848,14 +845,16 @@ func streamComments(ctx context.Context, c *client.Client, artifactID, lastEvent
 		if err != nil {
 			continue
 		}
-		if ce.ID != "" {
-			lastID = ce.ID
+		if ce.Cursor != "" {
+			lastID = ce.Cursor
 		}
 		if jsonOut {
-			fmt.Println(e.Data)
+			fmt.Println(e.Data) // ready frames too: their cursor resumes a watch that saw nothing
 			continue
 		}
-		printCommentEvent(ce)
+		if ce.Name != "ready" {
+			printCommentEvent(ce)
+		}
 	}
 }
 

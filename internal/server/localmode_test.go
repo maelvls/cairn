@@ -96,6 +96,26 @@ func TestLocalModeRefusesBrowserAttacks(t *testing.T) {
 	}
 }
 
+// Another site must not frame the pages that act as the local user (the
+// admin page's buttons, say): CrossOriginProtection lets cross-site GETs
+// through, framing included.
+func TestLocalModeRefusesFraming(t *testing.T) {
+	base := localServer(t)
+	for _, path := range []string{"/admin", "/", "/api/me", "/no-such-page"} {
+		resp, err := http.Get(base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if csp := resp.Header.Get("Content-Security-Policy"); csp != "frame-ancestors 'self'" {
+			t.Errorf("GET %s: CSP = %q", path, csp)
+		}
+		if xfo := resp.Header.Get("X-Frame-Options"); xfo != "SAMEORIGIN" {
+			t.Errorf("GET %s: X-Frame-Options = %q", path, xfo)
+		}
+	}
+}
+
 func TestLocalModeOffStillNeedsAuth(t *testing.T) {
 	_, ts := testServer(t)
 	c := &testClient{t: t, base: ts.URL}

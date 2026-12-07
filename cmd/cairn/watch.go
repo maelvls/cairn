@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/aloisdeniel/cairn/internal/client"
@@ -23,30 +24,37 @@ const watchUsage = `usage: cairn watch <artifact> [--all] [--as Claude] [--debou
 Prints what people do on an artifact, one short line per event, for an agent
 to react to (e.g. Claude Code's Monitor tool):
 
-  [ev 12] comment 94bf… by Ann on index.html "Results" (main > h2): make it darker
-  [ev 13] reply 1c2d… in thread 94bf… by Ann: and bigger
-  [ev 14] resolved 94bf…
-  [ev 15] db: 3 writes to version 884a… (cairn db query to see them)
+  [ev 5f3a9c1e.11] ready: caught up, new events follow
+  [ev 5f3a9c1e.12] comment 94bf… by Ann on index.html "Results" (main > h2): make it darker
+  [ev 5f3a9c1e.13] reply 1c2d… in thread 94bf… by Ann: and bigger
+  [ev 5f3a9c1e.14] resolved 94bf…
+  [ev 5f3a9c1e.15] db: 3 writes to version 884a… (cairn db query to see them)
 
-Only comments written in the browser are printed: those posted with the CLI
-or over MCP (the agent's own replies) are left out, unless --all. Writes to
-the shared database carry no detail; the ones landing within --debounce of
-each other are merged into one line. The first line describes the artifact:
-its viewer URL, the local directories it was pushed from (or none: see
-cairn pull) and its tables. Each line starts with the event id: pass the
-last one as --last-event-id when restarting, to miss nothing in between.
+Only comments written (or edited) in the browser are printed: those posted
+with the CLI or over MCP (the agent's own replies) are left out, unless
+--all. Writes to the shared database carry no detail; the ones landing
+within --debounce of each other are merged into one line. The first line
+describes the artifact: its viewer URL, the local directories it was pushed
+from (or none: see cairn pull) and its tables; the ready line follows once
+connected (after what --last-event-id missed).
+
+Each line starts with an event id: pass the last one as --last-event-id
+when restarting, and the server first sends what happened in between. Only
+as far back as its last 1000 events, and nothing from before a server
+restart. A bare number (as printed before ids named the server process) is
+taken as the running server's: after a restart, it can skip events.
 
 While it runs, the artifact's viewer shows that --as (default: Claude)
 watches, pulsing while something done in the browser waits for an answer:
 until a comment or database write made with the CLI or over MCP, or for 10
 minutes at most.
 
-Runs until interrupted; reconnects by itself.
+Runs until interrupted (SIGINT or SIGTERM); reconnects by itself.
 `
 
 // watchLine is one event as --json prints it.
 type watchLine struct {
-	Event    string               `json:"event"` // comment, reply, resolved, reopened, edited, db
+	Event    string               `json:"event"` // comment, reply, resolved, reopened, edited, db, ready
 	ID       string               `json:"id"`    // event id, for --last-event-id
 	Comment  string               `json:"comment,omitempty"`
 	Thread   string               `json:"thread,omitempty"`
@@ -65,7 +73,7 @@ func runWatch(args []string) error {
 	as := fs.String("as", "Claude", "the name the viewer shows as watching")
 	debounce := fs.Duration("debounce", 3*time.Second, "merge database writes landing within this window into one line")
 	jsonOut := fs.Bool("json", false, "one JSON object per line")
-	lastID := fs.String("last-event-id", "", "resume after this event id")
+	lastID := fs.String("last-event-id", "", "resume after this event id (as printed, like 5f3a9c1e.12)")
 	fs.Usage = func() { fmt.Fprint(fs.Output(), watchUsage) }
 	pos, err := positionals(fs, args)
 	if err != nil {
@@ -85,7 +93,9 @@ func runWatch(args []string) error {
 	out := &watchPrinter{json: *jsonOut, w: os.Stdout}
 	out.header(c, a)
 
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	// Monitor stops its command with SIGTERM: print the pending line then
+	// too.
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	events := make(chan *client.CommentEvent)
 	go func() {
@@ -108,58 +118,77 @@ func runWatch(args []string) error {
 			backoff = min(backoff*2, 30*time.Second)
 		}
 	}()
+	out.events(ctx, events, *all, *debounce)
+	return nil
+}
 
-	// Database writes are batched: the first one starts the window, the line
-	// is printed when it closes.
+// events prints the events until ctx ends. Database writes are batched: the
+// first one starts the window, the line is printed when it closes. Lines
+// come out in event order, so that the last id printed is a checkpoint: a
+// comment line first prints the pending database line. The first time the
+// stream is caught up, a ready line gives a checkpoint even when nothing
+// happens.
+func (out *watchPrinter) events(ctx context.Context, events <-chan *client.CommentEvent, all bool, debounce time.Duration) {
 	var pending *watchLine
 	var flush <-chan time.Time
+	flushPending := func() {
+		if pending != nil {
+			out.print(pending)
+		}
+		pending, flush = nil, nil
+	}
+	ready := false
 	for {
 		select {
 		case <-ctx.Done():
-			if pending != nil {
-				out.print(pending)
-			}
-			return nil
+			flushPending()
+			return
 		case <-flush:
-			out.print(pending)
-			pending, flush = nil, nil
+			flushPending()
 		case e := <-events:
+			if e.Name == "ready" {
+				// Later ones (reconnections) only move the cursor pumpEvents
+				// resumes from.
+				if !ready {
+					ready = true
+					flushPending()
+					out.print(&watchLine{Event: "ready", ID: eventCursor(e)})
+				}
+				continue
+			}
 			if e.Name == "db.write" {
 				var d struct {
 					VersionID string `json:"versionId"`
 				}
 				json.Unmarshal(e.Data, &d)
 				if pending != nil && pending.Version != d.VersionID {
-					out.print(pending)
-					pending = nil
+					flushPending()
 				}
 				if pending == nil {
 					pending = &watchLine{Event: "db", Version: d.VersionID, Occurred: e.OccurredAt}
-					flush = time.After(*debounce)
+					flush = time.After(debounce)
 				}
 				pending.Writes++
-				pending.ID = e.ID
+				pending.ID = eventCursor(e)
 				continue
 			}
-			if l := commentLine(e, *all); l != nil {
+			if l := commentLine(e, all); l != nil {
+				flushPending()
 				out.print(l)
 			}
 		}
 	}
 }
 
-// pumpEvents forwards the events of one SSE connection, returning the last
-// event id seen.
+// pumpEvents forwards the events of one SSE connection, returning the
+// cursor of the last event seen.
 func pumpEvents(ctx context.Context, c *client.Client, artifactID, lastEventID, agent string, events chan<- *client.CommentEvent) (string, error) {
-	resp, err := c.WatchComments(artifactID, lastEventID, agent)
+	// Cancelling ctx ends the request, and with it the read below.
+	resp, err := c.WatchComments(ctx, artifactID, lastEventID, agent)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
-	go func() {
-		<-ctx.Done()
-		resp.Body.Close()
-	}()
 	r := client.NewSSEReader(resp.Body)
 	last := lastEventID
 	for {
@@ -177,8 +206,8 @@ func pumpEvents(ctx context.Context, c *client.Client, artifactID, lastEventID, 
 		if err != nil {
 			continue
 		}
-		if ce.ID != "" {
-			last = ce.ID
+		if ce.Cursor = eventCursor(ce); ce.Cursor != "" {
+			last = ce.Cursor
 		}
 		select {
 		case events <- ce:
@@ -188,6 +217,15 @@ func pumpEvents(ctx context.Context, c *client.Client, artifactID, lastEventID, 
 	}
 }
 
+// eventCursor is what to resume after e with: the cursor the server sent,
+// else (older servers) the event id.
+func eventCursor(e *client.CommentEvent) string {
+	if e.Cursor != "" {
+		return e.Cursor
+	}
+	return e.ID
+}
+
 // commentLine turns a comment event into a line, or nil when it is to be
 // left out.
 func commentLine(e *client.CommentEvent, all bool) *watchLine {
@@ -195,7 +233,7 @@ func commentLine(e *client.CommentEvent, all bool) *watchLine {
 	if cm == nil {
 		return nil
 	}
-	l := &watchLine{ID: e.ID, Comment: cm.ID, Thread: cm.ParentID, Author: cm.Author, Via: cm.Via, Version: cm.VersionID, Occurred: e.OccurredAt}
+	l := &watchLine{ID: eventCursor(e), Comment: cm.ID, Thread: cm.ParentID, Author: cm.Author, Via: cm.Via, Version: cm.VersionID, Occurred: e.OccurredAt}
 	switch e.Name {
 	case "comment.created":
 		l.Event, l.Body, l.Anchor = "comment", cm.Body, cm.Anchor
@@ -204,6 +242,14 @@ func commentLine(e *client.CommentEvent, all bool) *watchLine {
 		}
 	case "comment.updated":
 		l.Event, l.Body = "edited", cm.Body
+		// The comment's via is how it was created; editedVia, how it was
+		// edited (servers before it don't send it).
+		var d struct {
+			EditedVia string `json:"editedVia"`
+		}
+		if json.Unmarshal(e.Data, &d); d.EditedVia != "" {
+			l.Via = d.EditedVia
+		}
 	case "comment.resolved":
 		l.Event = "resolved"
 	case "comment.reopened":
@@ -213,7 +259,7 @@ func commentLine(e *client.CommentEvent, all bool) *watchLine {
 	}
 	// Who resolved or reopened is not in the event: only new and edited
 	// text is filtered on its origin.
-	if !all && (l.Event == "comment" || l.Event == "reply" || l.Event == "edited") && cm.Via != "web" {
+	if !all && (l.Event == "comment" || l.Event == "reply" || l.Event == "edited") && l.Via != "web" {
 		return nil
 	}
 	return l
@@ -257,6 +303,8 @@ func (p *watchPrinter) print(l *watchLine) {
 		fmt.Fprintf(&b, "reply %s in thread %s by %s: %s", l.Comment, l.Thread, l.Author, oneLine(l.Body, 0))
 	case "edited":
 		fmt.Fprintf(&b, "edited %s by %s: %s", l.Comment, l.Author, oneLine(l.Body, 0))
+	case "ready":
+		b.WriteString("ready: caught up, new events follow")
 	default:
 		fmt.Fprintf(&b, "%s %s", l.Event, l.Comment)
 	}
@@ -363,11 +411,21 @@ func runPull(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	// Files are written through root: with --force, a symlink already in
+	// dir (assets -> /elsewhere) must not take a write outside of it.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	for _, f := range files {
 		if !validRelPath(f.Path) {
 			return fmt.Errorf("refusing file path %q", f.Path)
 		}
-		if err := pullFile(c, a.ID, vid, f.Path, filepath.Join(dir, filepath.FromSlash(f.Path))); err != nil {
+		if err := pullFile(c, a.ID, vid, f.Path, root); err != nil {
 			return err
 		}
 	}
@@ -377,20 +435,29 @@ func runPull(args []string) error {
 	return nil
 }
 
-func pullFile(c *client.Client, aid, vid, name, dest string) error {
+func pullFile(c *client.Client, aid, vid, name string, root *os.Root) error {
 	body, err := c.DownloadPage(aid, vid, name)
 	if err != nil {
 		return err
 	}
 	defer body.Close()
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return err
+	return writeInRoot(root, name, body)
+}
+
+// writeInRoot writes the file at slash path name under root, creating its
+// directories, and refuses to follow a symlink out of root.
+func writeInRoot(root *os.Root, name string, r io.Reader) error {
+	name = filepath.FromSlash(name)
+	if d := filepath.Dir(name); d != "." {
+		if err := root.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
 	}
-	f, err := os.Create(dest)
+	f, err := root.Create(name)
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(f, body); err != nil {
+	if _, err := io.Copy(f, r); err != nil {
 		f.Close()
 		return err
 	}

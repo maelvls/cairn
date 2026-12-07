@@ -567,8 +567,23 @@
     const pane = document.getElementById('pane');
     const render = {info: infoPane, comments: commentsPane, data: dataPane, source: sourcePane}[S.tab];
     const top = pane.scrollTop;
+    // What is typed in the Comments pane survives its re-rendering.
+    paneDrafts = S.tab === 'comments' ? commentDrafts(pane) : null;
     pane.replaceChildren(render());
+    paneDrafts = null;
     pane.scrollTop = top;
+    if (S.tab === 'comments') commentsStale = false;
+  }
+  // The text in the Comments pane's composers while it re-renders: the new
+  // thread's, and the open reply boxes' by thread id. var, not let:
+  // renderPanel can run before this line.
+  var paneDrafts;
+  function commentDrafts(pane) {
+    const d = {main: pane.querySelector(':scope > .composer textarea')?.value || '', replies: new Map()};
+    for (const ta of pane.querySelectorAll('.thread[data-thread] .composer textarea')) {
+      if (ta.value) d.replies.set(ta.closest('.thread').dataset.thread, ta.value);
+    }
+    return d;
   }
   function openFromHash() {
     const id = location.hash.slice(1);
@@ -747,16 +762,25 @@
     () => '.html page or .zip with an index.html', f => publishFile(f));
 
   // ---------------------------------------------------------- comments
+  // The Comments pane shows older comments than S.comments: it was not
+  // re-rendered under someone typing. var, not let: renderPanel, which
+  // clears it, can run before this line.
+  var commentsStale;
+  var sending = 0; // comments being posted: no re-render until they are in
   async function refreshComments() {
     if (!me || document.hidden) return;
     try {
       const cs = await api(base + '/comments');
       const changed = JSON.stringify(cs) !== JSON.stringify(S.comments);
       S.comments = cs;
-      if (!changed) return;
-      renderTools();
-      // Never re-render under someone typing a comment.
-      if (S.tab === 'comments' && !document.activeElement?.closest('#pane textarea')) renderPanel();
+      if (!changed && !commentsStale) return;
+      if (changed) renderTools();
+      // Never re-render under someone typing a comment: the next poll
+      // renders what came in meanwhile, once the textarea lost focus
+      // (renderPanel keeps what it holds), nor while a comment is being
+      // sent: send renders when it is in.
+      if (S.tab === 'comments' && (sending || document.activeElement?.closest('#pane textarea'))) commentsStale = true;
+      else if (S.tab === 'comments') renderPanel();
       else if (S.tab) renderTabs();
     } catch {}
   }
@@ -797,7 +821,7 @@
   // Declarations, not consts: the panel can render before this line runs.
   function agentName() { return S.presence.agent || 'Agent'; }
   function typingRow() {
-    return h('div.typing', {role: 'status', 'aria-label': agentName() + ' is writing a reply'},
+    return h('div.typing', {role: 'status', 'aria-label': agentName() + ' is writing a reply', 'data-agent': agentName()},
       avatar(agentName()), h('b', agentName()), h('span.dots', {'aria-hidden': 'true'}, h('i'), h('i'), h('i')));
   }
   function agentLine() {
@@ -816,6 +840,7 @@
       const row = el.querySelector(':scope > .typing');
       if (waiting.has(el.dataset.thread) && !row) el.querySelector(':scope > .resolvedby, :scope > footer').before(typingRow());
       else if (!waiting.has(el.dataset.thread) && row) row.remove();
+      else if (row && row.dataset.agent !== agentName()) row.replaceWith(typingRow()); // another agent watches now
     }
     document.getElementById('agentline')?.replaceWith(agentLine());
   }
@@ -840,7 +865,9 @@
   function commentsPane() {
     const roots = S.comments.filter(c => !c.parentId);
     const replies = id => S.comments.filter(c => c.parentId === id);
-    const shown = roots.filter(c => S.cfilter === 'all' || (S.cfilter === 'open') === !c.resolvedAt);
+    // A thread with a reply being written stays, even once the filter hides
+    // it (resolved meanwhile, say): the draft goes with it.
+    const shown = roots.filter(c => S.cfilter === 'all' || (S.cfilter === 'open') === !c.resolvedAt || paneDrafts?.replies.has(c.id));
     const counts = {open: roots.filter(c => !c.resolvedAt).length, resolved: roots.filter(c => c.resolvedAt).length, all: roots.length};
     const frag = document.createDocumentFragment();
     frag.append(h('section.sec', {style: {paddingBottom: '.7rem'}},
@@ -854,7 +881,9 @@
         h('p', S.cfilter === 'resolved' ? 'No resolved threads.' : roots.length ? 'No open threads: all caught up.' : 'No comments yet. Leave the first one below.')));
     }
     for (const root of shown) list.append(thread(root, replies(root.id)));
-    frag.append(list, agentLine(), composer(null));
+    const main = composer(null);
+    if (paneDrafts?.main) main.querySelector('textarea').value = paneDrafts.main;
+    frag.append(list, agentLine(), main);
     return frag;
   }
 
@@ -874,6 +903,12 @@
       }}, icon('reply'), 'Reply'),
       h('button.btn.ghost.small', {onclick: () => resolve(root, !root.resolvedAt)},
         icon(root.resolvedAt ? 'refresh' : 'check'), root.resolvedAt ? 'Reopen' : 'Resolve')), replyBox);
+    const draft = paneDrafts?.replies.get(root.id);
+    if (draft) {
+      replyBox.hidden = false;
+      replyBox.replaceChildren(composer(root));
+      replyBox.querySelector('textarea').value = draft;
+    }
     return el;
   }
 
@@ -913,6 +948,7 @@
       const body = ta.value.trim();
       if (!body) { ta.focus(); return; }
       btn.disabled = true;
+      sending++;
       try {
         const c = await post(base + '/comments', {body, parentId: parent ? parent.id : '',
           versionId: pending ? pending.versionId : S.current.id, anchor: pending ? pending.anchor : undefined});
@@ -921,12 +957,18 @@
         if (pending && S.anchor === pending) S.anchor = null;
         if (parent) parent.resolvedAt = '';
         if (!parent && S.cfilter === 'resolved') S.cfilter = 'open';
+        // The pane may have re-rendered meanwhile (a filter clicked), the
+        // text moving to a new composer: empty that one, not just ta.
+        const live = document.querySelector(parent
+          ? `#pane .thread[data-thread="${CSS.escape(parent.id)}"] .composer textarea` : '#pane > .composer textarea');
+        if (live) live.value = '';
         ta.value = '';
         renderTools();
         renderPanel();
         if (!parent) { const pane = document.getElementById('pane'); pane.scrollTop = pane.scrollHeight; }
         refreshComments();
       } catch (e) { fail(e); btn.disabled = false; }
+      finally { sending--; }
     }
     if (parent) return h('div.composer', ta, h('div.row', h('span.hint', h('kbd', '⌘'), ' ', h('kbd', 'Enter')), h('span.spacer'), btn));
     const an = pending && pending.anchor;

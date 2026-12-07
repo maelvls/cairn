@@ -4,6 +4,7 @@ package client
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -239,9 +240,13 @@ func (c *Client) ResolveComment(artifactID, commentID string, resolved bool) (*s
 
 // CommentEvent is one frame of the comments SSE stream. Data is the Comment
 // JSON; Name is the kind of change ("comment.created", "comment.resolved",
-// "comment.reopened", "comment.updated").
+// "comment.reopened", "comment.updated", "db.write"). Cursor is what to
+// resume after it with (WatchComments' lastEventID): unlike ID, it stays
+// valid across server restarts. Servers before cursors send none; it is
+// then the SSE id, the event id.
 type CommentEvent struct {
 	ID         string          `json:"id"`
+	Cursor     string          `json:"cursor"`
 	Name       string          `json:"name"`
 	ArtifactID string          `json:"artifactId"`
 	OccurredAt string          `json:"occurredAt"`
@@ -263,16 +268,17 @@ func (e *CommentEvent) Comment() (*store.Comment, error) {
 
 // WatchComments opens the SSE stream GET /api/artifacts/{id}/comments/stream
 // and returns a response the caller closes when done. Use ParseCommentSSE
-// to consume events from its body; lastEventID (optional) is sent as the
-// SSE Last-Event-ID header so a reconnection skips events already seen.
-// A non-empty agent tells the server an agent watches under that name, which
-// the viewer shows.
-func (c *Client) WatchComments(artifactID, lastEventID, agent string) (*http.Response, error) {
+// to consume events from its body; lastEventID (optional, the last event's
+// Cursor) is sent as the SSE Last-Event-ID header so that the server sends
+// what happened since first. A non-empty agent tells the server an agent
+// watches under that name, which the viewer shows. Cancelling ctx ends the
+// stream.
+func (c *Client) WatchComments(ctx context.Context, artifactID, lastEventID, agent string) (*http.Response, error) {
 	u := c.Host + "/api/artifacts/" + url.PathEscape(artifactID) + "/comments/stream"
 	if agent != "" {
 		u += "?agent=" + url.QueryEscape(agent)
 	}
-	req, err := http.NewRequest("GET", u, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +290,7 @@ func (c *Client) WatchComments(artifactID, lastEventID, agent string) (*http.Res
 		req.Header.Set("Last-Event-ID", lastEventID)
 	}
 	// SSE is a long-lived stream: disable the default client timeout for
-	// this one call. The caller cancels through the response body (Close).
+	// this one call. The caller cancels through ctx.
 	cl := *c.HTTP
 	cl.Timeout = 0
 	resp, err := cl.Do(req)

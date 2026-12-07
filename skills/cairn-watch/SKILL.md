@@ -43,9 +43,13 @@ the publish, comments and database commands this one relies on.
    ```
 
    A monitor lives 30 minutes at most. When it expires, arm it again right
-   away with `--last-event-id <n>`, `n` being the last `[ev n]` you saw, so
-   nothing that happened in between is lost. Keep doing it until the user
-   says to stop, then `TaskStop` the monitor.
+   away with `--last-event-id <id>`, `id` being the last `[ev id]` you saw
+   (like `5f3a9c1e.17`; the `ready` line printed once connected has one
+   too): the new monitor first prints what happened in between. The server
+   keeps only its last 1000 events, and none from before it restarted, so
+   after a long gap or a restart (a different prefix before the dot) catch
+   up with `cairn comments list <id>` as in step 2. Keep doing it until the
+   user says to stop, then `TaskStop` the monitor.
 
 5. **Tell the user** in one line that you are watching, with the viewer URL
    (`<host>/shared/<id>`): they comment there, and the page reloads by
@@ -67,20 +71,22 @@ terminal left open): say so if the user seems about to close it.
 ## What the lines mean
 
 ```
-[ev 12] comment 94bf… by Ann on index.html "Results" (main > h2): make it darker
-[ev 13] reply 1c2d… in thread 94bf… by Ann: and bigger
-[ev 14] edited 1c2d… by Ann: and much bigger
-[ev 15] reopened 94bf…
-[ev 16] resolved 94bf…
-[ev 17] db: 3 writes to version 884a… (cairn db query to see them)
+[ev 5f3a9c1e.11] ready: caught up, new events follow
+[ev 5f3a9c1e.12] comment 94bf… by Ann on index.html "Results" (main > h2): make it darker
+[ev 5f3a9c1e.13] reply 1c2d… in thread 94bf… by Ann: and bigger
+[ev 5f3a9c1e.14] edited 1c2d… by Ann: and much bigger
+[ev 5f3a9c1e.15] reopened 94bf…
+[ev 5f3a9c1e.16] resolved 94bf…
+[ev 5f3a9c1e.17] db: 3 writes to version 884a… (cairn db query to see them)
 ```
 
-Only comments written in the browser are printed: your own replies (posted
+Only comments written (or edited) in the browser are printed: your own replies (posted
 with the CLI) never come back to you, so answering cannot loop. `resolved`
 lines are printed whoever resolved: the ones right after your own
 `--resolve` are yours, ignore them. `db` lines merge writes landing within
 3 s (`--debounce`) and say nothing about who wrote: count the writes you
-make yourself and ignore the matching line.
+make yourself and ignore the matching line. The `ready` line asks nothing
+of you: it only gives an id to re-arm from.
 
 ## Comments
 

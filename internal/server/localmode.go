@@ -22,6 +22,9 @@ import (
 //   - Cross-site requests: without a session cookie to withhold, SameSite
 //     no longer protects writes, so cross-origin unsafe requests (POST /mcp
 //     included, despite its wildcard CORS) are refused.
+//   - Clickjacking: cross-site GETs pass, so another site could frame the
+//     admin page and have the user click its buttons; in every mode, only
+//     the server's own pages may frame its responses (sameOriginFrames).
 
 // validateLocalMode refuses local mode on an address reachable from other
 // machines.

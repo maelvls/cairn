@@ -189,6 +189,9 @@ func TestOAuthMCPFlow(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(page), "Test client") || !strings.Contains(string(page), "client.example") {
 		t.Fatalf("consent page: %d", resp.StatusCode)
 	}
+	if csp := resp.Header.Get("Content-Security-Policy"); csp != "frame-ancestors 'none'" {
+		t.Fatalf("consent page CSP = %q, want it never framed", csp)
+	}
 
 	// Denying goes back with access_denied.
 	if u := f.approve(f.authorizeParams(challenge), "deny"); u.Query().Get("error") != "access_denied" {

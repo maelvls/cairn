@@ -212,12 +212,9 @@ func New(cfg Config) (*Server, error) {
 			"versionId":  versionID,
 			"via":        via,
 		})
-		e := s.bus.Publish(Event{
-			Name:       "db.write",
-			ArtifactID: artifactID,
-			Data:       data,
-		}, artifactTopic(artifactID), allEventsTopic)
-		s.presence.observe(e)
+		e := Event{Name: "db.write", ArtifactID: artifactID, Data: data}
+		s.presence.observe(e, via)
+		s.bus.Publish(e, artifactTopic(artifactID), allEventsTopic)
 	})
 	if u, err := url.Parse(cfg.BaseURL); err == nil && u.Scheme == "https" {
 		s.secure = true
@@ -275,7 +272,9 @@ func adminNameFromEmail(email string) string {
 	return name
 }
 
-func (s *Server) Handler() http.Handler { return s.localGuard(s.refreshSession(s.mux)) }
+func (s *Server) Handler() http.Handler {
+	return sameOriginFrames(s.localGuard(s.refreshSession(s.mux)))
+}
 
 // Run serves until ctx is cancelled, then shuts down gracefully.
 func (s *Server) Run(ctx context.Context) error {

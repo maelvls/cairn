@@ -75,6 +75,11 @@ func (p *presence) join(artifactID, agent string) (leave func()) {
 		a = &artifactPresence{waits: map[string]time.Time{}}
 		p.m[artifactID] = a
 	}
+	if a.watchers == 0 && p.now().Sub(a.left) >= presenceGrace {
+		// A new session, not a re-armed one: what the last one owed
+		// answers to is not this one's.
+		clear(a.waits)
+	}
 	a.watchers++
 	a.agent = agent
 	var once sync.Once
@@ -95,12 +100,15 @@ func (p *presence) attached(a *artifactPresence) bool {
 	return a != nil && (a.watchers > 0 || p.now().Sub(a.left) < presenceGrace)
 }
 
-// observe updates the state with an event published on the bus.
-func (p *presence) observe(e Event) {
+// observe updates the state with an event about to be published on the
+// bus. via is how the request that caused it reached the API (requestVia):
+// for an edit, a resolution or a reopening, not the comment's own origin.
+// Callers observe before they publish, so that an agent cannot answer an
+// event before it counts as waiting.
+func (p *presence) observe(e Event, via string) {
 	var d struct {
 		ID       string `json:"id"`
 		ParentID string `json:"parentId"`
-		Via      string `json:"via"`
 	}
 	switch e.Name {
 	case "comment.created", "comment.updated", "comment.reopened", "comment.resolved", "db.write":
@@ -108,7 +116,7 @@ func (p *presence) observe(e Event) {
 	default:
 		return
 	}
-	browser := d.Via == "web"
+	browser := via == "web"
 	root := d.ParentID
 	if root == "" {
 		root = d.ID
@@ -122,14 +130,15 @@ func (p *presence) observe(e Event) {
 		}
 		return
 	}
+	now := p.now()
 	wait := func(key string) {
-		if _, ok := a.waits[key]; !ok {
-			a.waits[key] = p.now()
+		// A wait older than thinkingTimeout is over (state ignores it):
+		// this is a new one.
+		if since, ok := a.waits[key]; !ok || now.Sub(since) >= thinkingTimeout {
+			a.waits[key] = now
 		}
 	}
-	// Reopened and resolved events carry the comment's origin, not who
-	// acted: an agent never reopens, and a resolved thread waits for nobody,
-	// whoever resolved it.
+	// A resolved thread waits for nobody, whoever resolved it.
 	switch {
 	case e.Name == "db.write" && browser:
 		wait(pageWait)
@@ -139,8 +148,17 @@ func (p *presence) observe(e Event) {
 		delete(a.waits, root)
 	case browser:
 		wait(root)
-	case e.Name == "comment.created" && d.ParentID != "":
-		delete(a.waits, root) // the agent's reply
+	case (e.Name == "comment.created" || e.Name == "comment.updated") && d.ParentID != "":
+		delete(a.waits, root) // the agent's reply, or its edit of one
+	}
+}
+
+// forget stops thread rootID from waiting: it was deleted.
+func (p *presence) forget(artifactID, rootID string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if a := p.m[artifactID]; a != nil {
+		delete(a.waits, rootID)
 	}
 }
 
