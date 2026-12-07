@@ -265,8 +265,14 @@ func (e *CommentEvent) Comment() (*store.Comment, error) {
 // and returns a response the caller closes when done. Use ParseCommentSSE
 // to consume events from its body; lastEventID (optional) is sent as the
 // SSE Last-Event-ID header so a reconnection skips events already seen.
-func (c *Client) WatchComments(artifactID, lastEventID string) (*http.Response, error) {
-	req, err := http.NewRequest("GET", c.Host+"/api/artifacts/"+url.PathEscape(artifactID)+"/comments/stream", nil)
+// A non-empty agent tells the server an agent watches under that name, which
+// the viewer shows.
+func (c *Client) WatchComments(artifactID, lastEventID, agent string) (*http.Response, error) {
+	u := c.Host + "/api/artifacts/" + url.PathEscape(artifactID) + "/comments/stream"
+	if agent != "" {
+		u += "?agent=" + url.QueryEscape(agent)
+	}
+	req, err := http.NewRequest("GET", u, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -18,7 +18,7 @@ import (
 	"github.com/aloisdeniel/cairn/internal/store"
 )
 
-const watchUsage = `usage: cairn watch <artifact> [--all] [--debounce 3s] [--json] [--last-event-id <id>]
+const watchUsage = `usage: cairn watch <artifact> [--all] [--as Claude] [--debounce 3s] [--json] [--last-event-id <id>]
 
 Prints what people do on an artifact, one short line per event, for an agent
 to react to (e.g. Claude Code's Monitor tool):
@@ -35,6 +35,11 @@ each other are merged into one line. The first line describes the artifact:
 its viewer URL, the local directories it was pushed from (or none: see
 cairn pull) and its tables. Each line starts with the event id: pass the
 last one as --last-event-id when restarting, to miss nothing in between.
+
+While it runs, the artifact's viewer shows that --as (default: Claude)
+watches, pulsing while something done in the browser waits for an answer:
+until a comment or database write made with the CLI or over MCP, or for 10
+minutes at most.
 
 Runs until interrupted; reconnects by itself.
 `
@@ -57,6 +62,7 @@ type watchLine struct {
 func runWatch(args []string) error {
 	fs := flag.NewFlagSet("watch", flag.ExitOnError)
 	all := fs.Bool("all", false, "also print comments posted with the CLI or over MCP")
+	as := fs.String("as", "Claude", "the name the viewer shows as watching")
 	debounce := fs.Duration("debounce", 3*time.Second, "merge database writes landing within this window into one line")
 	jsonOut := fs.Bool("json", false, "one JSON object per line")
 	lastID := fs.String("last-event-id", "", "resume after this event id")
@@ -86,7 +92,7 @@ func runWatch(args []string) error {
 		backoff := time.Second
 		cur := *lastID
 		for ctx.Err() == nil {
-			n, err := pumpEvents(ctx, c, a.ID, cur, events)
+			n, err := pumpEvents(ctx, c, a.ID, cur, *as, events)
 			if n != "" {
 				cur = n
 			}
@@ -144,8 +150,8 @@ func runWatch(args []string) error {
 
 // pumpEvents forwards the events of one SSE connection, returning the last
 // event id seen.
-func pumpEvents(ctx context.Context, c *client.Client, artifactID, lastEventID string, events chan<- *client.CommentEvent) (string, error) {
-	resp, err := c.WatchComments(artifactID, lastEventID)
+func pumpEvents(ctx context.Context, c *client.Client, artifactID, lastEventID, agent string, events chan<- *client.CommentEvent) (string, error) {
+	resp, err := c.WatchComments(artifactID, lastEventID, agent)
 	if err != nil {
 		return "", err
 	}

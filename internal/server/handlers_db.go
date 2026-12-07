@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -17,6 +18,12 @@ func (s *Server) resolveVersion(w http.ResponseWriter, r *http.Request) (string,
 		return "", false
 	}
 	return aid, true
+}
+
+// withWriter is the request's context, carrying who writes (requestVia) for
+// the database write hook.
+func withWriter(r *http.Request) context.Context {
+	return context.WithValue(r.Context(), viaCtxKey, requestVia(r))
 }
 
 // handleDBQuery runs one SQL statement against a version's shared database.
@@ -40,7 +47,7 @@ func (s *Server) handleDBQuery(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
-	res, err := s.dbs.Exec(r.Context(), aid, r.PathValue("vid"), u != nil, stmt)
+	res, err := s.dbs.Exec(withWriter(r), aid, r.PathValue("vid"), u != nil, stmt)
 	if err != nil {
 		s.writeDBError(w, err)
 		return
@@ -67,7 +74,7 @@ func (s *Server) handleDBBatch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "statements are required")
 		return
 	}
-	results, err := s.dbs.Batch(r.Context(), aid, r.PathValue("vid"), req.Statements)
+	results, err := s.dbs.Batch(withWriter(r), aid, r.PathValue("vid"), req.Statements)
 	if err != nil {
 		s.writeDBError(w, err)
 		return

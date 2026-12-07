@@ -101,6 +101,12 @@ node internal/server/web/ui_diff_test.mjs   # ui.diffLines/ui.hunks (viewer sour
 - `skills/cairn-watch/` — skill to react live to comments and database
   writes, on top of `cairn watch` (`cmd/cairn/watch.go`, also `cairn pull`).
   Keep its line format in sync with the command.
+- `internal/server/presence.go` — agent presence shown in the viewer's
+  toolbar: `cairn watch` opens the comments stream with `?agent=<name>`;
+  browser activity (`via` web, db writes included: `handlers_db.go` puts
+  `via` in the context for the write hook) makes it "thinking" until the
+  agent writes a comment or to the database (`via` api/mcp). In memory,
+  inferred from bus events; `GET /api/artifacts/{id}/presence`.
 
 ## Invariants worth keeping
 

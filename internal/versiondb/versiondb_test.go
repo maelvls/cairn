@@ -198,7 +198,7 @@ func TestWriteHook(t *testing.T) {
 
 	type call struct{ aid, vid string }
 	var got []call
-	m.SetWriteHook(func(aid, vid string) { got = append(got, call{aid, vid}) })
+	m.SetWriteHook(func(_ context.Context, aid, vid string) { got = append(got, call{aid, vid}) })
 
 	// Read on the ro pool: no hook.
 	if _, err := m.Exec(ctx, "a1", "v1", false, Statement{SQL: "SELECT 1"}); err != nil {

@@ -134,6 +134,7 @@ type Server struct {
 	// listeners: the SSE endpoint (handlers_comments_stream.go) and the MCP
 	// events deliverer (webhooks.go).
 	bus      *EventBus
+	presence *presence // agents watching artifacts (presence.go)
 	webhooks *webhookDeliverer
 	// eventsHeartbeat is how often an events/stream says it is alive.
 	eventsHeartbeat time.Duration
@@ -195,22 +196,28 @@ func New(cfg Config) (*Server, error) {
 	}
 	s.gateway = gateway
 	s.bus = NewEventBus()
+	s.presence = newPresence()
 	s.webhooks = newWebhookDeliverer(s)
 	s.eventsHeartbeat = mcpEventsHeartbeat
 	// Fan DB writes out through the event bus: the SSE handler and the MCP
 	// deliverer pick them up from there. Hook payload is just the versionId
 	// — subscribers re-run their own query to see what changed, so the bus
 	// stays cheap and read/write authorization lives on the regular API.
-	s.dbs.SetWriteHook(func(artifactID, versionID string) {
+	// via says who wrote (handlers_db.go puts it in the context): the
+	// browser, or an agent with the CLI or over MCP.
+	s.dbs.SetWriteHook(func(ctx context.Context, artifactID, versionID string) {
+		via, _ := ctx.Value(viaCtxKey).(string)
 		data, _ := json.Marshal(map[string]string{
 			"artifactId": artifactID,
 			"versionId":  versionID,
+			"via":        via,
 		})
-		s.bus.Publish(Event{
+		e := s.bus.Publish(Event{
 			Name:       "db.write",
 			ArtifactID: artifactID,
 			Data:       data,
 		}, artifactTopic(artifactID), allEventsTopic)
+		s.presence.observe(e)
 	})
 	if u, err := url.Parse(cfg.BaseURL); err == nil && u.Scheme == "https" {
 		s.secure = true

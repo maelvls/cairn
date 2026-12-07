@@ -381,8 +381,11 @@ browser and per burst of database writes (the agent's own CLI replies are
 left out, so it cannot loop), which Claude Code's Monitor tool turns into
 notifications. Claude answers, edits the page, republishes with
 `--overwrite latest` and resolves the thread; a page can also queue requests
-for Claude in its database. `cairn pull <artifact> <dir>` downloads a
-version's published files when the source is not on the machine.
+for Claude in its database. While it watches, the viewer's toolbar says
+"Claude is watching", and pulses "Claude is thinking…" from the moment a
+comment or database write from the browser reaches it until Claude writes
+back. `cairn pull <artifact> <dir>` downloads a version's published files
+when the source is not on the machine.
 
 ## MCP
 
