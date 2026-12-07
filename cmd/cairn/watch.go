@@ -12,13 +12,14 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aloisdeniel/cairn/internal/client"
 	"github.com/aloisdeniel/cairn/internal/store"
 )
 
-const watchUsage = `usage: cairn watch <artifact> [--all] [--as Claude] [--debounce 3s] [--json] [--last-event-id <id>]
+const watchUsage = `usage: cairn watch [<artifact>] [--all] [--as Claude] [--debounce 3s] [--json] [--last-event-id <id>]
 
 Prints what people do on an artifact, one short line per event, for an agent
 to react to (e.g. Claude Code's Monitor tool):
@@ -28,13 +29,20 @@ to react to (e.g. Claude Code's Monitor tool):
   [ev 14] resolved 94bf…
   [ev 15] db: 3 writes to version 884a… (cairn db query to see them)
 
+Without an artifact, watches every artifact you can list, and picks up the
+ones created while it runs (checked every 30s). Each line then names its
+artifact after the event id:
+
+  [ev 12] guestbook (5f0c…): comment 94bf… by Ann: make it darker
+
 Only comments written in the browser are printed: those posted with the CLI
 or over MCP (the agent's own replies) are left out, unless --all. Writes to
 the shared database carry no detail; the ones landing within --debounce of
-each other are merged into one line. The first line describes the artifact:
-its viewer URL, the local directories it was pushed from (or none: see
-cairn pull) and its tables. Each line starts with the event id: pass the
-last one as --last-event-id when restarting, to miss nothing in between.
+each other are merged into one line. The first line describes the artifact
+(one line per artifact without one): its viewer URL, the local directories
+it was pushed from (or none: see cairn pull) and its tables. Each line
+starts with the event id: pass the last one as --last-event-id when
+restarting, to miss nothing in between (ids are shared by all artifacts).
 
 While it runs, the artifact's viewer shows that --as (default: Claude)
 watches, pulsing while something done in the browser waits for an answer:
@@ -46,18 +54,29 @@ Runs until interrupted; reconnects by itself.
 
 // watchLine is one event as --json prints it.
 type watchLine struct {
-	Event    string               `json:"event"` // comment, reply, resolved, reopened, edited, db
-	ID       string               `json:"id"`    // event id, for --last-event-id
-	Comment  string               `json:"comment,omitempty"`
-	Thread   string               `json:"thread,omitempty"`
-	Author   string               `json:"author,omitempty"`
-	Via      string               `json:"via,omitempty"`
-	Body     string               `json:"body,omitempty"`
-	Anchor   *store.CommentAnchor `json:"anchor,omitempty"`
-	Version  string               `json:"version,omitempty"`
-	Writes   int                  `json:"writes,omitempty"`
-	Occurred string               `json:"occurredAt,omitempty"`
+	Event        string               `json:"event"` // comment, reply, resolved, reopened, edited, db
+	ID           string               `json:"id"`    // event id, for --last-event-id
+	Artifact     string               `json:"artifact,omitempty"`
+	ArtifactName string               `json:"artifactName,omitempty"`
+	Comment      string               `json:"comment,omitempty"`
+	Thread       string               `json:"thread,omitempty"`
+	Author       string               `json:"author,omitempty"`
+	Via          string               `json:"via,omitempty"`
+	Body         string               `json:"body,omitempty"`
+	Anchor       *store.CommentAnchor `json:"anchor,omitempty"`
+	Version      string               `json:"version,omitempty"`
+	Writes       int                  `json:"writes,omitempty"`
+	Occurred     string               `json:"occurredAt,omitempty"`
 }
+
+// artifactEvent is an event of one of the watched artifacts.
+type artifactEvent struct {
+	artifact *store.Artifact
+	*client.CommentEvent
+}
+
+// watchRelist is how often watching every artifact looks for new ones.
+var watchRelist = 30 * time.Second
 
 func runWatch(args []string) error {
 	fs := flag.NewFlagSet("watch", flag.ExitOnError)
@@ -71,77 +90,153 @@ func runWatch(args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(pos) != 1 {
+	if len(pos) > 1 {
 		return errors.New(watchUsage)
 	}
 	c, err := apiClient()
 	if err != nil {
 		return err
 	}
-	a, err := c.ResolveArtifact(pos[0])
-	if err != nil {
-		return err
-	}
-	out := &watchPrinter{json: *jsonOut, w: os.Stdout}
-	out.header(c, a)
-
+	out := &watchPrinter{json: *jsonOut, w: os.Stdout, every: len(pos) == 0}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
-	events := make(chan *client.CommentEvent)
-	go func() {
-		backoff := time.Second
-		cur := *lastID
-		for ctx.Err() == nil {
-			n, err := pumpEvents(ctx, c, a.ID, cur, *as, events)
-			if n != "" {
-				cur = n
-			}
-			if err == nil || ctx.Err() != nil {
-				backoff = time.Second
+	events := make(chan artifactEvent)
+
+	if len(pos) == 1 {
+		a, err := c.ResolveArtifact(pos[0])
+		if err != nil {
+			return err
+		}
+		out.header(c, a)
+		go watchArtifact(ctx, c, a, *lastID, *as, events)
+	} else {
+		as0, err := c.ListArtifacts()
+		if err != nil {
+			return err
+		}
+		go watchEvery(ctx, c, as0, out, *lastID, *as, events)
+	}
+	return printEvents(ctx, out, events, *debounce, *all)
+}
+
+// watchArtifact forwards the events of one artifact until ctx ends,
+// reconnecting with a backoff.
+func watchArtifact(ctx context.Context, c *client.Client, a *store.Artifact, lastID, agent string, events chan<- artifactEvent) {
+	backoff := time.Second
+	cur := lastID
+	for ctx.Err() == nil {
+		n, err := pumpEvents(ctx, c, a, cur, agent, events)
+		if n != "" {
+			cur = n
+		}
+		if err == nil || ctx.Err() != nil {
+			backoff = time.Second
+			continue
+		}
+		fmt.Fprintf(os.Stderr, "watch %s: %v (retry in %s)\n", a.Name, err, backoff)
+		select {
+		case <-ctx.Done():
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, 30*time.Second)
+	}
+}
+
+// watchEvery watches the artifacts in initial, then looks for new and
+// deleted ones every watchRelist.
+func watchEvery(ctx context.Context, c *client.Client, initial []*store.Artifact, out *watchPrinter, lastID, agent string, events chan<- artifactEvent) {
+	running := map[string]context.CancelFunc{}
+	update := func(list []*store.Artifact) {
+		seen := map[string]bool{}
+		for _, a := range list {
+			seen[a.ID] = true
+			if running[a.ID] != nil {
 				continue
 			}
-			fmt.Fprintf(os.Stderr, "watch: %v (retry in %s)\n", err, backoff)
-			select {
-			case <-ctx.Done():
-			case <-time.After(backoff):
-			}
-			backoff = min(backoff*2, 30*time.Second)
+			actx, acancel := context.WithCancel(ctx)
+			running[a.ID] = acancel
+			// Subscribe first: the stream does not replay what it missed.
+			go watchArtifact(actx, c, a, lastID, agent, events)
+			out.header(c, a)
 		}
-	}()
-
-	// Database writes are batched: the first one starts the window, the line
-	// is printed when it closes.
-	var pending *watchLine
-	var flush <-chan time.Time
+		for id, stop := range running {
+			if !seen[id] {
+				stop()
+				delete(running, id)
+			}
+		}
+	}
+	update(initial)
+	if len(initial) == 0 {
+		out.note("no artifacts yet; new ones will be watched as they appear")
+	}
+	t := time.NewTicker(watchRelist)
+	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			if pending != nil {
-				out.print(pending)
+			return
+		case <-t.C:
+			list, err := c.ListArtifacts()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "watch: listing artifacts: %v\n", err)
+				continue
+			}
+			update(list)
+		}
+	}
+}
+
+// printEvents prints events until ctx ends. Database writes are batched per
+// artifact: the first one starts the window, the line is printed when it
+// closes.
+func printEvents(ctx context.Context, out *watchPrinter, events <-chan artifactEvent, debounce time.Duration, all bool) error {
+	pending := map[string]*watchLine{}
+	flushed := make(chan *watchLine)
+	for {
+		select {
+		case <-ctx.Done():
+			for _, l := range pending {
+				out.print(l)
 			}
 			return nil
-		case <-flush:
-			out.print(pending)
-			pending, flush = nil, nil
+		case l := <-flushed:
+			if pending[l.Artifact] == l {
+				out.print(l)
+				delete(pending, l.Artifact)
+			}
 		case e := <-events:
+			a := e.artifact
 			if e.Name == "db.write" {
 				var d struct {
 					VersionID string `json:"versionId"`
 				}
 				json.Unmarshal(e.Data, &d)
-				if pending != nil && pending.Version != d.VersionID {
-					out.print(pending)
-					pending = nil
+				p := pending[a.ID]
+				if p != nil && p.Version != d.VersionID {
+					out.print(p)
+					p = nil
 				}
-				if pending == nil {
-					pending = &watchLine{Event: "db", Version: d.VersionID, Occurred: e.OccurredAt}
-					flush = time.After(*debounce)
+				if p == nil {
+					p = &watchLine{Event: "db", Artifact: a.ID, ArtifactName: a.Name, Version: d.VersionID, Occurred: e.OccurredAt}
+					pending[a.ID] = p
+					go func() {
+						select {
+						case <-time.After(debounce):
+							select {
+							case flushed <- p:
+							case <-ctx.Done():
+							}
+						case <-ctx.Done():
+						}
+					}()
 				}
-				pending.Writes++
-				pending.ID = e.ID
+				p.Writes++
+				p.ID = e.ID
 				continue
 			}
-			if l := commentLine(e, *all); l != nil {
+			if l := commentLine(e.CommentEvent, all); l != nil {
+				l.Artifact, l.ArtifactName = a.ID, a.Name
 				out.print(l)
 			}
 		}
@@ -150,8 +245,8 @@ func runWatch(args []string) error {
 
 // pumpEvents forwards the events of one SSE connection, returning the last
 // event id seen.
-func pumpEvents(ctx context.Context, c *client.Client, artifactID, lastEventID, agent string, events chan<- *client.CommentEvent) (string, error) {
-	resp, err := c.WatchComments(artifactID, lastEventID, agent)
+func pumpEvents(ctx context.Context, c *client.Client, a *store.Artifact, lastEventID, agent string, events chan<- artifactEvent) (string, error) {
+	resp, err := c.WatchComments(a.ID, lastEventID, agent)
 	if err != nil {
 		return "", err
 	}
@@ -181,7 +276,7 @@ func pumpEvents(ctx context.Context, c *client.Client, artifactID, lastEventID, 
 			last = ce.ID
 		}
 		select {
-		case events <- ce:
+		case events <- artifactEvent{a, ce}:
 		case <-ctx.Done():
 			return last, nil
 		}
@@ -220,11 +315,21 @@ func commentLine(e *client.CommentEvent, all bool) *watchLine {
 }
 
 type watchPrinter struct {
-	json bool
-	w    io.Writer
+	mu    sync.Mutex // headers and events are printed from different goroutines
+	json  bool
+	w     io.Writer
+	every bool // watching every artifact: lines name theirs
 }
 
 func (p *watchPrinter) print(l *watchLine) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.every {
+		// A copy: printEvents keys pending db lines by l.Artifact.
+		c := *l
+		c.Artifact, c.ArtifactName = "", ""
+		l = &c
+	}
 	if p.json {
 		b, _ := json.Marshal(l)
 		fmt.Fprintln(p.w, string(b))
@@ -232,6 +337,9 @@ func (p *watchPrinter) print(l *watchLine) {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "[ev %s] ", l.ID)
+	if p.every {
+		fmt.Fprintf(&b, "%s (%s): ", l.ArtifactName, l.Artifact)
+	}
 	switch l.Event {
 	case "db":
 		s := "s"
@@ -267,6 +375,18 @@ func (p *watchPrinter) print(l *watchLine) {
 	fmt.Fprintln(p.w, b.String())
 }
 
+// note prints a line that is not an event.
+func (p *watchPrinter) note(msg string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.json {
+		b, _ := json.Marshal(map[string]any{"event": "note", "message": msg})
+		fmt.Fprintln(p.w, string(b))
+		return
+	}
+	fmt.Fprintln(p.w, msg)
+}
+
 // header describes the artifact once, so the agent knows where its source
 // is and what its database holds.
 func (p *watchPrinter) header(c *client.Client, a *store.Artifact) {
@@ -281,6 +401,8 @@ func (p *watchPrinter) header(c *client.Client, a *store.Artifact) {
 		}
 	}
 	viewer := c.Host + "/shared/" + a.ID
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.json {
 		b, _ := json.Marshal(map[string]any{"event": "watching", "artifact": a.ID, "name": a.Name, "version": vid, "viewer": viewer, "dirs": dirs, "tables": tables})
 		fmt.Fprintln(p.w, string(b))

@@ -385,7 +385,9 @@ for Claude in its database. While it watches, the viewer's toolbar says
 "Claude is watching", and pulses "Claude is thinking…" from the moment a
 comment or database write from the browser reaches it until Claude writes
 back. `cairn pull <artifact> <dir>` downloads a version's published files
-when the source is not on the machine.
+when the source is not on the machine. `cairn watch` without an artifact
+watches all of them at once (and the ones created while it runs), naming
+the artifact on each line.
 
 ## MCP
 
