@@ -29,7 +29,7 @@
   .tools .badge{position:absolute; top:-4px; right:-5px; font-size:9.5px; padding:2px 4px; min-width:15px}
   .label{display:inline}
   @media (max-width:1100px){ .tools .label{display:none} }
-  @media (max-width:700px){ .name small, #copyBtn, #reloadBtn{display:none} #version{max-width:8rem} }
+  @media (max-width:700px){ .name small, #reloadBtn{display:none} #version{max-width:8rem} }
   /* Phones: title and version on the first line, the tools on a second
      one; visibility stays in Details. */
   @media (max-width:560px){
@@ -356,7 +356,6 @@
     const tabs = toolbarTabs();
     const n = openThreads();
     const els = [
-      tool('copyBtn', 'link', 'Copy link', {onclick: () => copy(location.origin + viewerURL(S.follow ? null : S.current))}),
       tool('reloadBtn', 'refresh', 'Reload', {onclick: () => reloadFrame()}),
       h('a.btn.ghost', {href: S.follow ? latestURL() : fullURL(S.current), target: '_blank', rel: 'noopener', 'aria-label': 'Open full screen',
         title: S.follow ? 'Open full screen (a link that always shows the latest version)' : `Open full screen (version #${S.current.seq}, pinned)`},
