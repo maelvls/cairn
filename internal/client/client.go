@@ -24,6 +24,11 @@ type Client struct {
 	Host  string // e.g. http://localhost:8787
 	Token string // JWT or API key
 	HTTP  *http.Client
+	// Agent, when set, names the agent acting with this account ("Claude"):
+	// sent as X-Cairn-Agent, it is recorded on the comments it writes and
+	// the threads it resolves, so the viewer shows the agent, not the
+	// account's owner.
+	Agent string
 	// OnToken, when set, is called with the renewed session token the server
 	// sends once the current one is past half its lifetime (Token is
 	// already updated). The CLI uses it to save the token, so a login used
@@ -74,6 +79,9 @@ func (c *Client) do(method, path string, body io.Reader, contentType string, out
 	}
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	if c.Agent != "" {
+		req.Header.Set("X-Cairn-Agent", c.Agent)
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {

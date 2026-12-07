@@ -71,6 +71,7 @@ var commentPayloadSchema = object([]string{"id", "artifactId", "body"}, map[stri
 	"userId":     str("Author's user id."),
 	"author":     str("Author's name (or email)."),
 	"via":        str("How the comment was posted: web, api or mcp."),
+	"agent":      str("Agent that wrote the comment with the author's account (X-Cairn-Agent), when not the author."),
 	"body":       str("Comment body (plain text)."),
 	"anchor": map[string]any{
 		"type":        "object",
@@ -81,10 +82,11 @@ var commentPayloadSchema = object([]string{"id", "artifactId", "body"}, map[stri
 			"path":     str("Page inside the version."),
 		},
 	},
-	"resolvedAt": str("RFC3339 timestamp when the thread was resolved."),
-	"resolvedBy": str("User id of the resolver."),
-	"createdAt":  str("RFC3339 creation timestamp."),
-	"updatedAt":  str("RFC3339 last-update timestamp."),
+	"resolvedAt":    str("RFC3339 timestamp when the thread was resolved."),
+	"resolvedBy":    str("User id of the resolver."),
+	"resolvedAgent": str("Agent that resolved the thread with the resolver's account, when not the resolver."),
+	"createdAt":     str("RFC3339 creation timestamp."),
+	"updatedAt":     str("RFC3339 last-update timestamp."),
 })
 
 func (s *Server) mcpEventsSubscribe(r *http.Request, raw json.RawMessage) (any, *rpcError) {

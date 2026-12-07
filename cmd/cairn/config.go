@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/aloisdeniel/cairn/internal/client"
 )
@@ -93,7 +94,9 @@ func apiClient() (*client.Client, error) {
 	host := os.Getenv("CAIRN_HOST")
 	token := os.Getenv("CAIRN_API_KEY")
 	if host != "" && token != "" {
-		return client.New(host, token), nil
+		c := client.New(host, token)
+		c.Agent = cliAgent()
+		return c, nil
 	}
 	cfg := loadConfig()
 	if host == "" {
@@ -118,7 +121,21 @@ func apiClient() (*client.Client, error) {
 			}
 		}
 	}
+	c.Agent = cliAgent()
 	return c, nil
+}
+
+// cliAgent is the agent the CLI writes for (X-Cairn-Agent): CAIRN_AGENT,
+// else "Claude" inside Claude Code (which sets CLAUDECODE=1 in the
+// commands it runs), else nobody: a person typing in a terminal.
+func cliAgent() string {
+	if a := strings.TrimSpace(os.Getenv("CAIRN_AGENT")); a != "" {
+		return a
+	}
+	if os.Getenv("CLAUDECODE") != "" {
+		return "Claude"
+	}
+	return ""
 }
 
 func printJSON(v any) error {

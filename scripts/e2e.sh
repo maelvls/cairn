@@ -77,7 +77,7 @@ curl -sf "$HOST/artifacts/$AID/$VID/" | grep -q "Guestbook" || fail "index serve
 pass "index.html served"
 curl -sf "$HOST/artifacts/$AID/$VID/cairn.js" | grep -q "cairn.js" || fail "cairn.js injected"
 pass "cairn.js available inside version"
-curl -sf "$HOST/shared/$AID" | grep -q "iframe" || fail "shared shell"
+curl -sf "$HOST/shared/$AID" | grep "<iframe" >/dev/null || fail "shared shell" # not -q: under pipefail, an early exit kills curl
 pass "shared shell renders"
 
 echo "== shared database"

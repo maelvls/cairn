@@ -328,6 +328,8 @@ Set two environment variables and every command works headlessly:
 ```sh
 export CAIRN_HOST=https://cairn.example.com
 export CAIRN_API_KEY=cairn_xxxxxxxx_yyyyyyyy    # from the admin UI
+export CAIRN_AGENT=Claude   # optional: the viewer's chat shows comments as from "Claude", not the key's owner
+                            # (the default inside Claude Code, which sets CLAUDECODE=1)
 
 cairn whoami --json
 cairn artifact list --json

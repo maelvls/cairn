@@ -57,7 +57,12 @@ node internal/server/web/ui_diff_test.mjs   # ui.diffLines/ui.hunks (viewer sour
 - `internal/server/handlers_comments.go` — comment threads (flat: replies
   point at the root, resolution lives on the root; `via` records web, api or
   mcp; a root may carry an `anchor` {selector, quote, path} naming an element
-  of the page, stored as JSON, picked in the viewer's same-origin frame).
+  of the page, stored as JSON, picked in the viewer's same-origin frame;
+  `agent`/`resolved_agent` come from the `X-Cairn-Agent` header the CLI sends
+  (`CAIRN_AGENT`, else "Claude" under Claude Code), because agents use a
+  person's account; the header also makes a request `api`, since in local
+  mode the CLI sends no token). The viewer shows them as a chat: conversations by last
+  activity, resolved = "done", never hidden.
   `notify.go` — comment notifications over ntfy: per-user topic
   (`users.ntfy_topic`, `/api/me/settings`), recipients from
   `store.CommentNotifyTargets`, published in a goroutine (`s.notifyWG`) so

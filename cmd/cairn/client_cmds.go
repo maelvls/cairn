@@ -651,7 +651,7 @@ func commentsList(args []string) error {
 		if cm.ParentID != "" {
 			indent = "    ↳ "
 		}
-		meta := []string{cm.Author, strings.Replace(cm.CreatedAt[:min(16, len(cm.CreatedAt))], "T", " ", 1)}
+		meta := []string{byline(cm), strings.Replace(cm.CreatedAt[:min(16, len(cm.CreatedAt))], "T", " ", 1)}
 		if n := seq[cm.VersionID]; n > 0 {
 			meta = append(meta, fmt.Sprintf("on #%d", n))
 		}
@@ -868,8 +868,8 @@ func printCommentEvent(e *client.CommentEvent) {
 	if i := strings.Index(at, "T"); i >= 0 && len(at) >= i+6 {
 		at = at[:i] + " " + at[i+1:i+6]
 	}
-	who := cm.Author
-	if cm.Via == "mcp" {
+	who := byline(cm)
+	if cm.Via == "mcp" && cm.Agent == "" {
 		who += " (agent)"
 	}
 	switch e.Name {
@@ -879,10 +879,18 @@ func printCommentEvent(e *client.CommentEvent) {
 		} else {
 			fmt.Printf("%s  %s commented [%s]:\n  %s\n", at, who, cm.ID, strings.ReplaceAll(cm.Body, "\n", "\n  "))
 		}
+	// The thread's byline is not who resolved or reopened it: name the
+	// agent that resolved it when there is one, else (as before agent names)
+	// the thread's account.
 	case "comment.resolved":
+		if cm.ResolvedAgent != "" {
+			who = cm.ResolvedAgent
+		} else {
+			who = cm.Author
+		}
 		fmt.Printf("%s  %s resolved [%s]\n", at, who, cm.ID)
 	case "comment.reopened":
-		fmt.Printf("%s  %s reopened [%s]\n", at, who, cm.ID)
+		fmt.Printf("%s  %s reopened [%s]\n", at, cm.Author, cm.ID)
 	case "comment.updated":
 		fmt.Printf("%s  %s edited [%s]:\n  %s\n", at, who, cm.ID, strings.ReplaceAll(cm.Body, "\n", "\n  "))
 	default:
@@ -1354,4 +1362,13 @@ func runOpen(args []string) error {
 		openBrowser(url)
 	}
 	return nil
+}
+
+// byline names a comment's writer: its agent, with the account it used
+// ("Claude (as Ann)"), else the account's name.
+func byline(cm *store.Comment) string {
+	if cm.Agent != "" {
+		return cm.Agent + " (as " + cm.Author + ")"
+	}
+	return cm.Author
 }
