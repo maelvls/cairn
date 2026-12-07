@@ -290,7 +290,7 @@ func commentLine(e *client.CommentEvent, all bool) *watchLine {
 	if cm == nil {
 		return nil
 	}
-	l := &watchLine{ID: e.ID, Comment: cm.ID, Thread: cm.ParentID, Author: cm.Author, Via: cm.Via, Version: cm.VersionID, Occurred: e.OccurredAt}
+	l := &watchLine{ID: e.ID, Comment: cm.ID, Thread: cm.ParentID, Author: byline(cm), Via: cm.Via, Version: cm.VersionID, Occurred: e.OccurredAt}
 	switch e.Name {
 	case "comment.created":
 		l.Event, l.Body, l.Anchor = "comment", cm.Body, cm.Anchor

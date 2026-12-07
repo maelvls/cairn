@@ -651,7 +651,7 @@ func commentsList(args []string) error {
 		if cm.ParentID != "" {
 			indent = "    ↳ "
 		}
-		meta := []string{cm.Author, strings.Replace(cm.CreatedAt[:min(16, len(cm.CreatedAt))], "T", " ", 1)}
+		meta := []string{byline(cm), strings.Replace(cm.CreatedAt[:min(16, len(cm.CreatedAt))], "T", " ", 1)}
 		if n := seq[cm.VersionID]; n > 0 {
 			meta = append(meta, fmt.Sprintf("on #%d", n))
 		}
@@ -868,8 +868,8 @@ func printCommentEvent(e *client.CommentEvent) {
 	if i := strings.Index(at, "T"); i >= 0 && len(at) >= i+6 {
 		at = at[:i] + " " + at[i+1:i+6]
 	}
-	who := cm.Author
-	if cm.Via == "mcp" {
+	who := byline(cm)
+	if cm.Via == "mcp" && cm.Agent == "" {
 		who += " (agent)"
 	}
 	switch e.Name {
@@ -1354,4 +1354,13 @@ func runOpen(args []string) error {
 		openBrowser(url)
 	}
 	return nil
+}
+
+// byline names a comment's writer: its agent, with the account it used
+// ("Claude (as Ann)"), else the account's name.
+func byline(cm *store.Comment) string {
+	if cm.Agent != "" {
+		return cm.Agent + " (as " + cm.Author + ")"
+	}
+	return cm.Author
 }

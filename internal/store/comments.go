@@ -17,9 +17,15 @@ type Comment struct {
 	UserID     string `json:"userId,omitempty"` // empty once the author is deleted
 	Author     string `json:"author"`           // the author's name, else email
 	Via        string `json:"via"`              // web, api or mcp
+	// Agent is the agent that wrote the comment with the user's account
+	// ("Claude"); empty when the user wrote it.
+	Agent      string `json:"agent,omitempty"`
 	Body       string `json:"body"`
 	ResolvedAt string `json:"resolvedAt,omitempty"`
 	ResolvedBy string `json:"resolvedBy,omitempty"` // user id
+	// ResolvedAgent is the agent that resolved the thread with ResolvedBy's
+	// account; empty when that user did it.
+	ResolvedAgent string `json:"resolvedAgent,omitempty"`
 	// Anchor is the element of the page a thread is about; nil for comments
 	// on the whole artifact, and always nil on replies.
 	Anchor    *CommentAnchor `json:"anchor,omitempty"`
@@ -39,14 +45,14 @@ type CommentAnchor struct {
 
 const commentSelect = `SELECT c.id, c.artifact_id, COALESCE(c.version_id, ''), COALESCE(c.parent_id, ''), COALESCE(c.user_id, ''),
 	COALESCE(NULLIF(u.name, ''), u.email, ''), c.via, c.body, COALESCE(c.resolved_at, ''), COALESCE(c.resolved_by, ''),
-	c.created_at, c.updated_at, COALESCE(c.anchor, '')
+	c.created_at, c.updated_at, COALESCE(c.anchor, ''), COALESCE(c.agent, ''), COALESCE(c.resolved_agent, '')
 	FROM comments c LEFT JOIN users u ON u.id = c.user_id`
 
 func scanComment(row interface{ Scan(...any) error }) (*Comment, error) {
 	var c Comment
 	var anchor string
 	if err := row.Scan(&c.ID, &c.ArtifactID, &c.VersionID, &c.ParentID, &c.UserID, &c.Author, &c.Via, &c.Body,
-		&c.ResolvedAt, &c.ResolvedBy, &c.CreatedAt, &c.UpdatedAt, &anchor); err != nil {
+		&c.ResolvedAt, &c.ResolvedBy, &c.CreatedAt, &c.UpdatedAt, &anchor, &c.Agent, &c.ResolvedAgent); err != nil {
 		return nil, err
 	}
 	if anchor != "" {
@@ -77,9 +83,9 @@ func (s *Store) CreateComment(c *Comment) (*Comment, error) {
 		}
 		anchor = string(b)
 	}
-	_, err := s.db.Exec(`INSERT INTO comments (id, artifact_id, version_id, parent_id, user_id, via, body, anchor, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.ID, c.ArtifactID, nullable(c.VersionID), nullable(c.ParentID), nullable(c.UserID), c.Via, c.Body, anchor, c.CreatedAt, c.UpdatedAt)
+	_, err := s.db.Exec(`INSERT INTO comments (id, artifact_id, version_id, parent_id, user_id, via, agent, body, anchor, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, c.ArtifactID, nullable(c.VersionID), nullable(c.ParentID), nullable(c.UserID), c.Via, nullable(c.Agent), c.Body, anchor, c.CreatedAt, c.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -122,13 +128,16 @@ func (s *Store) UpdateCommentBody(artifactID, id, body string) error {
 }
 
 // ResolveComment resolves (or reopens, with an empty userID) a thread root.
-func (s *Store) ResolveComment(artifactID, id, userID string) error {
+// agent is the agent that resolved it with userID's account, if any.
+func (s *Store) ResolveComment(artifactID, id, userID, agent string) error {
 	var at sql.NullString
 	if userID != "" {
 		at = sql.NullString{String: now(), Valid: true}
+	} else {
+		agent = ""
 	}
-	return s.exec1(`UPDATE comments SET resolved_at = ?, resolved_by = ? WHERE id = ? AND artifact_id = ? AND parent_id IS NULL`,
-		at, nullable(userID), id, artifactID)
+	return s.exec1(`UPDATE comments SET resolved_at = ?, resolved_by = ?, resolved_agent = ? WHERE id = ? AND artifact_id = ? AND parent_id IS NULL`,
+		at, nullable(userID), nullable(agent), id, artifactID)
 }
 
 func (s *Store) DeleteComment(artifactID, id string) error {
