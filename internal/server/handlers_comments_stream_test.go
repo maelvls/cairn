@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -234,9 +233,9 @@ func TestCommentsStream_Resume(t *testing.T) {
 	}
 }
 
-// Live events are sent whatever their order: only those the replay sent
-// are left out.
-func TestCommentsStream_LiveOutOfOrder(t *testing.T) {
+// A burst of events larger than a subscription's buffer all reaches the
+// client, in id order: the stream reads the log, it doesn't drop.
+func TestCommentsStream_Burst(t *testing.T) {
 	s, ts := testServer(t)
 	admin := login(t, ts.URL, "admin@example.com", "admin-password")
 	aid := createArtifact(t, admin, "demo", false)
@@ -244,7 +243,6 @@ func TestCommentsStream_LiveOutOfOrder(t *testing.T) {
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", ts.URL+"/api/artifacts/"+aid+"/comments/stream", nil)
 	req.Header.Set("Authorization", "Bearer "+admin.token)
-	req.Header.Set("Last-Event-ID", s.bus.cursor(s.bus.headSeq()))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -273,13 +271,13 @@ func TestCommentsStream_LiveOutOfOrder(t *testing.T) {
 		t.Fatalf("first frame %s, want ready", name)
 	}
 	head := s.bus.headSeq()
-	order := []uint64{head + 6, head + 5}
-	for _, seq := range order {
-		s.bus.Publish(Event{ID: strconv.FormatUint(seq, 10), Name: "comment.created", ArtifactID: aid, Data: json.RawMessage(`{}`)}, artifactTopic(aid))
+	const n = 3 * subBufSize
+	for range n {
+		s.bus.Publish(Event{Name: "comment.created", ArtifactID: aid, Data: json.RawMessage(`{}`)}, artifactTopic(aid), allEventsTopic)
 	}
-	for _, seq := range order {
-		if id, _ := readFrame(); id != s.bus.cursor(seq) {
-			t.Fatalf("got %s, want %s", id, s.bus.cursor(seq))
+	for i := uint64(1); i <= n; i++ {
+		if id, _ := readFrame(); id != s.bus.cursor(head+i) {
+			t.Fatalf("event %d: got %s, want %s", i, id, s.bus.cursor(head+i))
 		}
 	}
 }

@@ -789,7 +789,10 @@
   // re-rendered under someone typing. var, not let: renderPanel, which
   // clears it, can run before this line.
   var commentsStale;
-  var sending = 0; // comments being posted: no re-render until they are in
+  // The composers whose comment is being posted, by key ('main' or the
+  // thread id): no poll re-render until they are in, and a composer
+  // rebuilt meanwhile (a filter clicked) can't send it a second time.
+  var sending = new Set();
   async function refreshComments() {
     if (!me || document.hidden) return;
     try {
@@ -802,7 +805,7 @@
       // renders what came in meanwhile, once the textarea lost focus
       // (renderPanel keeps what it holds), nor while a comment is being
       // sent: send renders when it is in.
-      if (S.tab === 'comments' && (sending || document.activeElement?.closest('#pane textarea'))) commentsStale = true;
+      if (S.tab === 'comments' && (sending.size || document.activeElement?.closest('#pane textarea'))) commentsStale = true;
       else if (S.tab === 'comments') renderPanel();
       else if (S.tab) renderTabs();
     } catch {}
@@ -976,11 +979,19 @@
       onkeydown: e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } },
     });
     const btn = h('button.btn.primary', {onclick: () => send()}, parent ? 'Reply' : 'Comment');
+    const key = parent ? parent.id : 'main';
+    // The composer showing this thread's (or the new thread's) box now: the
+    // pane may have re-rendered since this one was built.
+    const live = () => document.querySelector(parent
+      ? `#pane .thread[data-thread="${CSS.escape(parent.id)}"] .composer` : '#pane > .composer');
+    // Rebuilt while its comment is being posted: wait for it.
+    btn.disabled = !!sending?.has(key);
     async function send() {
       const body = ta.value.trim();
       if (!body) { ta.focus(); return; }
+      if (sending.has(key)) return; // already on its way
       btn.disabled = true;
-      sending++;
+      sending.add(key);
       try {
         const c = await post(base + '/comments', {body, parentId: parent ? parent.id : '',
           versionId: pending ? pending.versionId : S.current.id, anchor: pending ? pending.anchor : undefined});
@@ -990,17 +1001,22 @@
         if (parent) parent.resolvedAt = '';
         if (!parent && S.cfilter === 'resolved') S.cfilter = 'open';
         // The pane may have re-rendered meanwhile (a filter clicked), the
-        // text moving to a new composer: empty that one, not just ta.
-        const live = document.querySelector(parent
-          ? `#pane .thread[data-thread="${CSS.escape(parent.id)}"] .composer textarea` : '#pane > .composer textarea');
-        if (live) live.value = '';
-        ta.value = '';
+        // text moving to a new composer: empty that one too, unless it was
+        // edited since, so as not to lose what is typed there.
+        for (const t of [ta, live()?.querySelector('textarea')]) {
+          if (t && t.value.trim() === body) t.value = '';
+        }
+        sending.delete(key);
         renderTools();
         renderPanel();
         if (!parent) { const pane = document.getElementById('pane'); pane.scrollTop = pane.scrollHeight; }
         refreshComments();
-      } catch (e) { fail(e); btn.disabled = false; }
-      finally { sending--; }
+      } catch (e) {
+        fail(e);
+        btn.disabled = false;
+        const b = live()?.querySelector('.btn.primary');
+        if (b) b.disabled = false;
+      } finally { sending.delete(key); }
     }
     if (parent) return h('div.composer', ta, h('div.row', h('span.hint', h('kbd', '⌘'), ' ', h('kbd', 'Enter')), h('span.spacer'), btn));
     const an = pending && pending.anchor;

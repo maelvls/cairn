@@ -31,8 +31,10 @@ import (
 // survives (the state stays canonical in the HTTP API, a client that cares
 // reconciles there).
 //
-// Logged events reach subscribers in id order (EventBus.Publish), so a
-// client resuming from the last id it got misses none.
+// Events are read from the log in id order, so a client resuming from the
+// last id it got misses none, and a burst of events never overflows a
+// buffer: a stream that falls behind by more than the log keeps loses the
+// oldest ones.
 
 const sseHeartbeatInterval = 15 * time.Second
 
@@ -44,28 +46,39 @@ func (s *Server) handleCommentsStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Subscribe before reading the log, so that nothing published in
-	// between falls through: what is in both is sent once.
-	ch, cancel := s.bus.Subscribe(artifactTopic(a.ID))
-	defer cancel()
+	// The stream reads the bus's log by cursor, not a subscription: a
+	// subscription drops what overflows its buffer, while the log keeps
+	// every event in id order. wake says the log grew; it is armed before
+	// the start position is read, so nothing logged in between is missed.
+	wake := s.bus.listen()
+	defer s.bus.unlisten(wake)
 	// An agent watcher (cairn watch) names itself, so the viewer can show
 	// that someone reacts to the comments (presence.go).
 	if name := agentName(r); name != "" {
 		defer s.presence.join(a.ID, name)()
 	}
-	// replayed is the log position the replay went up to: the live events
-	// up to it were in the log by then, so they are sent from there (when
-	// they are this artifact's). It stays fixed, rather than following the
-	// last id sent: only the log's order is guaranteed, an event published
-	// without being logged could come after a greater id.
-	var replay []Event
-	var replayed uint64
-	ready := s.bus.headSeq() // where a client that saw nothing yet resumes
+	// pos is the log position sent up to: the head for a new client, the
+	// event its Last-Event-ID names for one resuming. Everything after it
+	// is sent before the ready frame, whose cursor is pos then: a client
+	// that disconnects right after ready has seen every event up to it.
+	pos := s.bus.headSeq()
 	if id := r.Header.Get("Last-Event-ID"); id != "" {
-		if pos, ok := s.bus.resume(id); ok {
-			replay, replayed, _ = s.bus.after(pos, func(e Event) bool { return e.ArtifactID == a.ID }, 0)
-			ready = replayed
+		if p, ok := s.bus.resume(id); ok {
+			pos = p
 		}
+	}
+	match := func(e Event) bool { return e.ArtifactID == a.ID }
+	// catchUp sends the artifact's events logged after pos, in id order.
+	catchUp := func() bool {
+		events, next, _ := s.bus.after(pos, match, 0)
+		for _, e := range events {
+			seq, _ := eventSeq(e) // logged events all have one
+			if writeSSEEvent(w, e, s.bus.cursor(seq)) != nil {
+				return false
+			}
+		}
+		pos = next
+		return true
 	}
 
 	h := w.Header()
@@ -76,22 +89,12 @@ func (s *Server) handleCommentsStream(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	fmt.Fprintf(w, ": watching %s\n\n", a.ID)
 
-	send := func(e Event) bool {
-		seq, ok := eventSeq(e)
-		if ok && seq <= replayed {
-			return true
-		}
-		return writeSSEEvent(w, e, s.bus.cursor(seq)) == nil
-	}
-	for _, e := range replay {
-		seq, _ := eventSeq(e) // logged events all have one
-		if writeSSEEvent(w, e, s.bus.cursor(seq)) != nil {
-			return
-		}
+	if !catchUp() {
+		return
 	}
 	// A ready frame, once caught up: its id is a cursor for a client that
 	// has seen no event yet, to resume from with nothing lost.
-	if writeSSEReady(w, a.ID, s.bus.cursor(ready)) != nil {
+	if writeSSEReady(w, a.ID, s.bus.cursor(pos)) != nil {
 		return
 	}
 	flusher.Flush()
@@ -109,8 +112,8 @@ func (s *Server) handleCommentsStream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			flusher.Flush()
-		case e, ok := <-ch:
-			if !ok || !send(e) {
+		case <-wake:
+			if !catchUp() {
 				return
 			}
 			flusher.Flush()
