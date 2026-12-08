@@ -6,14 +6,20 @@ import (
 
 // Artifact is a named collection of versions.
 type Artifact struct {
-	ID          string      `json:"id"`
-	Name        string      `json:"name"`
-	Description string      `json:"description"`
-	Public      bool        `json:"public"`
-	CreatedAt   string      `json:"createdAt"`
-	UpdatedAt   string      `json:"updatedAt"`
-	CreatedBy   string      `json:"createdBy,omitempty"` // user id
-	Resources   []*Resource `json:"resources,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Public      bool   `json:"public"`
+	CreatedAt   string `json:"createdAt"`
+	UpdatedAt   string `json:"updatedAt"`
+	CreatedBy   string `json:"createdBy,omitempty"` // user id
+	// Slug is the artifact's current short address (/{slug}), "" if none.
+	// Earlier slugs keep resolving to it (see artifact_slugs).
+	Slug string `json:"slug,omitempty"`
+	// Slugs lists every slug the artifact has had, the current one included
+	// (filled by the server on single-artifact reads).
+	Slugs     []string    `json:"slugs,omitempty"`
+	Resources []*Resource `json:"resources,omitempty"`
 }
 
 // Resource associates external references (e.g. a Claude session ID) with an
@@ -43,11 +49,11 @@ type Version struct {
 	Thumbnail string `json:"thumbnail,omitempty"`
 }
 
-const artifactCols = `id, name, description, public, created_at, updated_at, created_by`
+const artifactCols = `id, name, description, public, created_at, updated_at, created_by, slug`
 
 func scanArtifact(row interface{ Scan(...any) error }) (*Artifact, error) {
 	var a Artifact
-	if err := row.Scan(&a.ID, &a.Name, &a.Description, &a.Public, &a.CreatedAt, &a.UpdatedAt, &a.CreatedBy); err != nil {
+	if err := row.Scan(&a.ID, &a.Name, &a.Description, &a.Public, &a.CreatedAt, &a.UpdatedAt, &a.CreatedBy, &a.Slug); err != nil {
 		return nil, err
 	}
 	return &a, nil
@@ -78,7 +84,7 @@ func (s *Store) ArtifactByName(name string) (*Artifact, error) {
 // ArtifactsByResource returns the artifacts associated with a resource,
 // matched by resource value (e.g. a Claude session id) or resource row id.
 func (s *Store) ArtifactsByResource(ref string) ([]*Artifact, error) {
-	rows, err := s.db.Query(`SELECT DISTINCT a.id, a.name, a.description, a.public, a.created_at, a.updated_at, a.created_by
+	rows, err := s.db.Query(`SELECT DISTINCT a.id, a.name, a.description, a.public, a.created_at, a.updated_at, a.created_by, a.slug
 		FROM artifacts a
 		JOIN artifact_resources r ON r.artifact_id = a.id
 		WHERE r.value = ? OR r.id = ?
@@ -129,7 +135,7 @@ type ArtifactSummary struct {
 // ArtifactSummaries returns every artifact with its latest version, version
 // and open-thread counts, and userID's pins, most recently updated first.
 func (s *Store) ArtifactSummaries(userID string) ([]*ArtifactSummary, error) {
-	rows, err := s.db.Query(`SELECT a.id, a.name, a.description, a.public, a.created_at, a.updated_at, a.created_by,
+	rows, err := s.db.Query(`SELECT a.id, a.name, a.description, a.public, a.created_at, a.updated_at, a.created_by, a.slug,
 			(SELECT COUNT(*) FROM versions v WHERE v.artifact_id = a.id),
 			(SELECT COUNT(*) FROM comments c WHERE c.artifact_id = a.id AND c.parent_id IS NULL AND c.resolved_at IS NULL),
 			EXISTS (SELECT 1 FROM pins p WHERE p.artifact_id = a.id AND p.user_id = ?),
@@ -147,7 +153,7 @@ func (s *Store) ArtifactSummaries(userID string) ([]*ArtifactSummary, error) {
 		sum := &ArtifactSummary{Artifact: a}
 		var lid, lname, lchangelog, lcreated, lupdated, lby *string
 		var lseq *int
-		if err := rows.Scan(&a.ID, &a.Name, &a.Description, &a.Public, &a.CreatedAt, &a.UpdatedAt, &a.CreatedBy,
+		if err := rows.Scan(&a.ID, &a.Name, &a.Description, &a.Public, &a.CreatedAt, &a.UpdatedAt, &a.CreatedBy, &a.Slug,
 			&sum.VersionCount, &sum.OpenComments, &sum.Pinned,
 			&lid, &lname, &lchangelog, &lseq, &lcreated, &lupdated, &lby); err != nil {
 			return nil, err

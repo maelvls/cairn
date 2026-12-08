@@ -357,6 +357,8 @@ func artifactUpdate(args []string) error {
 	name := fs.String("name", "", "new name")
 	description := fs.String("description", "", "new description")
 	public := fs.String("public", "", "set visibility: true or false")
+	slug := fs.String("slug", "", "short address /<slug> (lowercase letters, digits, dashes); earlier slugs keep working")
+	noSlug := fs.Bool("no-slug", false, "remove the current slug (earlier links keep working)")
 	jsonOut := fs.Bool("json", false, "JSON output")
 	lead, rest := splitLeadingArg(args)
 	if err := fs.Parse(rest); err != nil {
@@ -364,7 +366,10 @@ func artifactUpdate(args []string) error {
 	}
 	target := leadOrArg(lead, fs)
 	if target == "" {
-		return fmt.Errorf("usage: cairn artifact update <id|name> [flags]")
+		return fmt.Errorf("usage: cairn artifact update <id|name|slug> [flags]")
+	}
+	if *slug != "" && *noSlug {
+		return fmt.Errorf("--slug and --no-slug are exclusive")
 	}
 	c, err := apiClient()
 	if err != nil {
@@ -384,6 +389,12 @@ func artifactUpdate(args []string) error {
 	if *public != "" {
 		fields["public"] = *public == "true"
 	}
+	switch {
+	case *slug != "":
+		fields["slug"] = *slug
+	case *noSlug:
+		fields["slug"] = ""
+	}
 	updated, err := c.UpdateArtifact(a.ID, fields)
 	if err != nil {
 		return err
@@ -392,6 +403,9 @@ func artifactUpdate(args []string) error {
 		return printJSON(updated)
 	}
 	fmt.Printf("updated artifact %s\n", updated.ID)
+	if updated.Slug != "" {
+		fmt.Printf("short address: %s/%s\n", strings.TrimRight(c.Host, "/"), updated.Slug)
+	}
 	return nil
 }
 

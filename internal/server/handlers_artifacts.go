@@ -22,11 +22,20 @@ func (e errAmbiguousResource) Error() string {
 }
 
 // resolveArtifactRef resolves the {id} path segment of artifact-scoped
-// routes: an artifact id first, else a resource reference (resource value
-// such as a Claude session id, or resource row id). A resource matching more
+// routes: an artifact id first, then a slug (current or earlier), else a
+// resource reference (resource value such as a Claude session id, or
+// resource row id). A resource matching more
 // than one artifact is an error.
 func (s *Server) resolveArtifactRef(ref string) (*store.Artifact, error) {
 	a, err := s.store.ArtifactByID(ref)
+	if err == nil {
+		return a, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	// A slug, current or earlier: links shared before a rename keep working.
+	a, err = s.store.ArtifactBySlug(ref)
 	if err == nil {
 		return a, nil
 	}
@@ -140,6 +149,9 @@ func (s *Server) withResources(a *store.Artifact) *store.Artifact {
 	if rs, err := s.store.ListResources(a.ID); err == nil {
 		a.Resources = rs
 	}
+	if sl, err := s.store.ArtifactSlugs(a.ID); err == nil {
+		a.Slugs = sl
+	}
 	return a
 }
 
@@ -149,6 +161,29 @@ type artifactRequest struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Public      *bool  `json:"public"`
+	// Slug, when present, sets the short address /{slug}; "" clears it.
+	// Earlier slugs keep resolving to the artifact.
+	Slug *string `json:"slug"`
+}
+
+// setSlug applies a requested slug, writing the error response on failure.
+func (s *Server) setSlug(w http.ResponseWriter, artifactID string, slug *string) bool {
+	if slug == nil {
+		return true
+	}
+	err := s.store.SetArtifactSlug(artifactID, *slug)
+	var invalid store.ErrInvalidSlug
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, &invalid):
+		writeError(w, http.StatusBadRequest, invalid.Error())
+	case errors.Is(err, store.ErrSlugTaken):
+		writeError(w, http.StatusConflict, fmt.Sprintf("slug %q is already used by another artifact", *slug))
+	default:
+		s.writeStoreError(w, err, "artifact")
+	}
+	return false
 }
 
 func (s *Server) handleCreateArtifact(w http.ResponseWriter, r *http.Request) {
@@ -160,11 +195,28 @@ func (s *Server) handleCreateArtifact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "name is required")
 		return
 	}
+	if req.Slug != nil && *req.Slug != "" {
+		if err := store.ValidateSlug(*req.Slug); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if other, err := s.store.ArtifactBySlug(*req.Slug); err == nil && other != nil {
+			writeError(w, http.StatusConflict, fmt.Sprintf("slug %q is already used by another artifact", *req.Slug))
+			return
+		}
+	}
 	public := req.Public != nil && *req.Public
 	a, err := s.store.CreateArtifact(req.Name, req.Description, public, requestUser(r).ID)
 	if err != nil {
 		s.writeStoreError(w, err, "artifact")
 		return
+	}
+	if req.Slug != nil && *req.Slug != "" {
+		if !s.setSlug(w, a.ID, req.Slug) {
+			s.store.DeleteArtifact(a.ID) // lost a race for the slug: no half-made artifact
+			return
+		}
+		a.Slug = *req.Slug
 	}
 	s.log.Info("artifact created", "id", a.ID, "name", a.Name, "by", requestUser(r).Email)
 	writeJSON(w, http.StatusCreated, a)
@@ -235,6 +287,10 @@ func (s *Server) handleUpdateArtifact(w http.ResponseWriter, r *http.Request) {
 	public := a.Public
 	if req.Public != nil {
 		public = *req.Public
+	}
+	// The slug first: it is the part that can be refused.
+	if !s.setSlug(w, a.ID, req.Slug) {
+		return
 	}
 	if err := s.store.UpdateArtifact(a.ID, req.Name, req.Description, public); err != nil {
 		s.writeStoreError(w, err, "artifact")
