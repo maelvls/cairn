@@ -236,7 +236,7 @@ func serveVersionContent(w http.ResponseWriter, r *http.Request, a *store.Artifa
 	sum := sha256.Sum256([]byte(v.ContentDir + "\x00" + a.ID))
 	w.Header().Set("ETag", `"`+hex.EncodeToString(sum[:8])+`"`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(injectPageMeta(b, a.ID)))
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(injectPageMeta(b, a.ID, v.ID)))
 }
 
 // pageTopTags are the tags injectPageMeta inserts after, in order of choice.
@@ -249,9 +249,11 @@ var pageTopTags = []*regexp.Regexp{
 // injectPageMeta puts <meta name="cairn:artifact"> and <meta
 // name="cairn:version"> at the top of an HTML page, ahead of any script:
 // right after <head>, else after <html>, else after the doctype, else first.
-func injectPageMeta(page []byte, artifactID string) []byte {
+// The version is the one actually served, so cairn.js talks to the version
+// the page came from even if a push lands before it would have pinned one.
+func injectPageMeta(page []byte, artifactID, versionID string) []byte {
 	tag := []byte(`<meta name="cairn:artifact" content="` + html.EscapeString(artifactID) +
-		`"><meta name="cairn:version" content="` + latestVersionAlias + `">`)
+		`"><meta name="cairn:version" content="` + html.EscapeString(versionID) + `">`)
 	at := 0
 	for _, re := range pageTopTags {
 		if loc := re.FindIndex(page); loc != nil {
@@ -479,7 +481,7 @@ func (s *Server) handleSlug(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RawQuery != "" {
 			target += "?" + r.URL.RawQuery
 		}
-		http.Redirect(w, r, target, http.StatusMovedPermanently)
+		http.Redirect(w, r, target, http.StatusFound)
 		return
 	}
 	// Same URL, new content after each push: always revalidate.

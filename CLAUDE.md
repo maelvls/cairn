@@ -34,7 +34,8 @@ node internal/server/web/ui_diff_test.mjs   # ui.diffLines/ui.hunks (viewer sour
   single-statement scanner (the driver executes multi-statement input
   otherwise!), batch = one transaction.
 - `internal/server/` — HTTP. `routes.go` is the route table. Serving model:
-  `/artifacts/{id}` 302→ `/artifacts/{id}/latest/`; a version is served at
+  `/artifacts/{id}` 302→ `/artifacts/{id}/latest/` (→ `/{slug}/` when the
+  artifact has a slug, see Invariants); a version is served at
   `/artifacts/{id}/{vid}/` (trailing slash, so relative paths resolve) where
   `{vid}` is a version id (pinned) or the alias `latest` (served in place, no
   redirect, so the address bar keeps following new pushes); SPA fallback only

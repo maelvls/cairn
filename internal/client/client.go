@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/aloisdeniel/cairn/internal/auth"
@@ -192,6 +193,19 @@ func (c *Client) AddResource(artifactID, typ, value string) error {
 func (c *Client) ResolveArtifact(idOrName string) (*store.Artifact, error) {
 	a, err := c.GetArtifact(idOrName)
 	if err == nil {
+		if a.ID != idOrName && slices.Contains(a.Slugs, idOrName) {
+			// Matched by slug (any user can set one, and old slugs stick):
+			// refuse rather than silently pick it over an artifact named so.
+			all, lerr := c.ListArtifacts()
+			if lerr != nil {
+				return nil, lerr
+			}
+			for _, o := range all {
+				if o.Name == idOrName && o.ID != a.ID {
+					return nil, fmt.Errorf("%q is the slug of artifact %s and the name of artifact %s — use the id", idOrName, a.ID, o.ID)
+				}
+			}
+		}
 		return a, nil
 	}
 	var apiErr *APIError

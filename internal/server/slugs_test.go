@@ -48,7 +48,7 @@ func TestSlugShortAddress(t *testing.T) {
 
 	// The current slug serves the latest version in place, tagged so
 	// cairn.js knows the artifact; assets, sub pages and SPA routes too.
-	meta := `<meta name="cairn:artifact" content="` + aid + `"><meta name="cairn:version" content="latest">`
+	meta := `<meta name="cairn:artifact" content="` + aid + `"><meta name="cairn:version" content="` + vid + `">`
 	wantPage("/plan-garage/", meta+"<h1>hello v1</h1>")
 	wantPage("/plan-garage/sub/", "sub page")
 	wantPage("/plan-garage/some/route", "hello v1")
@@ -61,7 +61,7 @@ func TestSlugShortAddress(t *testing.T) {
 	}
 	resp = get(t, ts.URL+"/plan-garage?x=1", "", "text/html")
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusMovedPermanently || resp.Header.Get("Location") != "/plan-garage/?x=1" {
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/plan-garage/?x=1" {
 		t.Errorf("slug without slash: %d %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 
@@ -116,14 +116,14 @@ func TestSlugShortAddress(t *testing.T) {
 }
 
 func TestInjectPageMeta(t *testing.T) {
-	tag := `<meta name="cairn:artifact" content="A"><meta name="cairn:version" content="latest">`
+	tag := `<meta name="cairn:artifact" content="A"><meta name="cairn:version" content="V">`
 	for in, want := range map[string]string{
 		"<!DOCTYPE html><html lang=fr><head><title>x</title>": "<!DOCTYPE html><html lang=fr><head>" + tag + "<title>x</title>",
 		"<!doctype html><header>no head</header>":             "<!doctype html>" + tag + "<header>no head</header>",
 		"<HTML><body>":  "<HTML>" + tag + "<body>",
 		"<h1>bare</h1>": tag + "<h1>bare</h1>",
 	} {
-		if got := string(injectPageMeta([]byte(in), "A")); got != want {
+		if got := string(injectPageMeta([]byte(in), "A", "V")); got != want {
 			t.Errorf("inject %q:\n got %q\nwant %q", in, got, want)
 		}
 	}

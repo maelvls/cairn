@@ -1,7 +1,6 @@
 package store
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"regexp"
@@ -67,26 +66,28 @@ func (s *Store) SetArtifactSlug(artifactID, slug string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if slug != "" {
-		var owner string
-		err := tx.QueryRow(`SELECT artifact_id FROM artifact_slugs WHERE slug = ?`, slug).Scan(&owner)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			if _, err := tx.Exec(`INSERT INTO artifact_slugs (slug, artifact_id, created_at) VALUES (?, ?, ?)`, slug, artifactID, now()); err != nil {
-				return err
-			}
-		case err != nil:
-			return err
-		case owner != artifactID:
-			return ErrSlugTaken
-		}
-	}
+	// Write first: the transaction takes SQLite's write lock up front, so a
+	// concurrent claim of the same slug waits instead of failing on a stale
+	// read, and an unknown artifact is ErrNotFound rather than a foreign-key
+	// error.
 	res, err := tx.Exec(`UPDATE artifacts SET slug = ?, updated_at = ? WHERE id = ?`, slug, now(), artifactID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
+	}
+	if slug != "" {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO artifact_slugs (slug, artifact_id, created_at) VALUES (?, ?, ?)`, slug, artifactID, now()); err != nil {
+			return err
+		}
+		var owner string
+		if err := tx.QueryRow(`SELECT artifact_id FROM artifact_slugs WHERE slug = ?`, slug).Scan(&owner); err != nil {
+			return err
+		}
+		if owner != artifactID {
+			return ErrSlugTaken
+		}
 	}
 	return tx.Commit()
 }
