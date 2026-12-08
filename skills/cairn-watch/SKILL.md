@@ -6,13 +6,16 @@ description: Stay attached to a Cairn artifact (or to all of them at once) and r
 # Reacting live to a Cairn artifact
 
 `cairn watch <artifact>` prints one short line per thing people do on the
-artifact in their browser. Feed it to Claude Code's **Monitor** tool: each
-line arrives in this session as a notification, so you react within seconds,
-with no polling and no `/loop`. Load the `cairn-artifact` skill too: it has
-the publish, comments and database commands this one relies on.
+artifact in their browser. With `--once` it exits after the first one: run
+it as a **background shell command** (Bash `run_in_background`), which has
+no time limit, and its exit wakes this session within seconds, with no
+polling and no `/loop`. Do not use the Monitor tool for this: it kills
+every watch after 30 minutes, so the session wakes up to re-arm it even
+when nothing happens. Load the `cairn-artifact` skill too: it has the
+publish, comments and database commands this one relies on.
 
 **No artifact given** (`/cairn-watch` alone, or "watch all my artifacts"):
-watch every artifact with one monitor, `cairn watch` without an artifact.
+watch every artifact with one waiter, `cairn watch --once` without an artifact.
 It prints one `watching …` line per artifact, picks up artifacts created
 while it runs (within 30 s), and puts the artifact on every event line (the
 `ready` line, printed once every artifact's stream is connected, names
@@ -31,7 +34,8 @@ on it, not up front; and act on the artifact named in each line.
 ## Start
 
 1. **Find the artifact and its source.** Run `cairn watch <artifact>` once
-   with a short timeout, or read its first line when the monitor starts:
+   with a short timeout (`timeout 5 cairn watch <artifact>`), or read the
+   first line of the waiter's output file once it is armed:
 
    ```
    watching <name> (<id>), latest version <vid>, viewer <url>; source: <dirs>; db: items(12 rows), …
@@ -53,27 +57,45 @@ on it, not up front; and act on the artifact named in each line.
    and ask the user what you should do when the database changes if it is
    not obvious (see "Database writes").
 
-4. **Arm the monitor:**
+4. **Arm the waiter** (Bash, `run_in_background: true`, no timeout):
 
-   ```
-   Monitor(command: "cairn watch <id>", description: "cairn <name>: comments and db", timeout_ms: 1800000)
-   Monitor(command: "cairn watch", description: "cairn: all artifacts", timeout_ms: 1800000)
+   ```sh
+   cairn watch <id> --once     # one artifact
+   cairn watch --once          # every artifact
    ```
 
-   A monitor lives 30 minutes at most. When it expires, arm it again right
-   away with `--last-event-id <id>`, `id` being the last `[ev id]` you saw
-   (like `5f3a9c1e.17`; the `ready` line printed once connected has one
-   too): the new monitor first prints what happened in between. Event ids
-   are shared by all artifacts, so this works for `cairn watch` alone too.
-   The server keeps only its last 1000 events, and none from before it
+   It prints the `watching …` header, the `ready` line, then exits after the
+   first event line (with any database lines still in their debounce
+   window). When it exits, read its output file and **re-arm first, before
+   handling anything**, with `--last-event-id <id>`, `id` being the last
+   `[ev id]` it printed (like `5f3a9c1e.17`; the `ready` line has one too):
+
+   ```sh
+   cairn watch <id> --once --last-event-id 5f3a9c1e.17
+   ```
+
+   The new waiter first prints what happened in between, so nothing is
+   missed while you work, and it exits at once if something already did.
+   Re-arming right away also keeps the viewer's "Claude is watching" and
+   "thinking" states: the server forgets them 90 s after the last waiter
+   left. Your own `--resolve` and database writes come back as events
+   (see "What the lines mean"): note them, re-arm, move on. Event ids are
+   shared by all artifacts, so this works for `cairn watch` alone too. The
+   server keeps only its last 1000 events, and none from before it
    restarted, so after a long gap or a restart (a different prefix before
-   the dot) catch up with `cairn comments list <id>` as in step 2. Keep
-   doing it until the user says to stop, then `TaskStop` the monitor.
+   the dot) catch up with `cairn comments list <id>` as in step 2. Before
+   arming, check (TaskList) that no waiter for the same artifact runs
+   already. Keep going until the user says to stop, then `TaskStop` the
+   waiter.
+
+   The waiter exits with an error when the CLI cannot start (bad artifact,
+   no credentials); network drops it rides out by itself. On a non-zero
+   exit, read the error before re-arming, and do not re-arm in a loop.
 
 5. **Tell the user** in one line that you are watching, with the viewer URL
    (`<host>/shared/<id>`): they comment there, and the page reloads by
    itself after each of your pushes. The viewer's toolbar shows "Claude is
-   watching" while the monitor runs (`--as <name>` to show another name).
+   watching" while a waiter runs (`--as <name>` to show another name).
 
 The viewer turns that into a pulsing "Claude is thinking…" as soon as
 something done in the browser reaches you, and shows "Claude ···" (a typing
@@ -173,9 +195,9 @@ page re-read the row every 2 seconds until `status` is `done` or `error`
 while a session watches it. For simple text generation that needs no tools,
 `cairn.ai.ask` from the page is enough and needs no watcher.
 
-## Without Monitor
+## Without background commands
 
-In an agent without a Monitor tool, run `cairn watch <id> --json` in the
-background into a file and read the new lines on each turn, or, as a last
-resort, poll `cairn comments list <id>` on a timer: it does not see
-database writes.
+In an agent that is not woken when a background command exits, run
+`cairn watch <id> --json` (no `--once`) in the background into a file and
+read the new lines on each turn, or, as a last resort, poll
+`cairn comments list <id>` on a timer: it does not see database writes.

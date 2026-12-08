@@ -21,10 +21,11 @@ import (
 	"github.com/aloisdeniel/cairn/internal/store"
 )
 
-const watchUsage = `usage: cairn watch [<artifact>] [--all] [--as Claude] [--debounce 3s] [--json] [--last-event-id <id>]
+const watchUsage = `usage: cairn watch [<artifact>] [--all] [--as Claude] [--debounce 3s] [--json] [--last-event-id <id>] [--once]
 
 Prints what people do on an artifact, one short line per event, for an agent
-to react to (e.g. Claude Code's Monitor tool):
+to react to (e.g. Claude Code's Monitor tool, or a background shell with
+--once):
 
   [ev 5f3a9c1e.11] ready: caught up, new events follow
   [ev 5f3a9c1e.12] comment 94bf… by Ann on index.html "Results" (main > h2): make it darker
@@ -60,7 +61,13 @@ watches, pulsing while something done in the browser waits for an answer:
 until a comment or database write made with the CLI or over MCP, or for 10
 minutes at most.
 
-Runs until interrupted (SIGINT or SIGTERM); reconnects by itself.
+Runs until interrupted (SIGINT or SIGTERM); reconnects by itself. With
+--once, exits after the first event line instead (the header and ready lines
+do not count; what --last-event-id missed does, so nothing is skipped
+between runs), with the database lines still in their --debounce window
+printed too: run it again with the last id printed as --last-event-id. That
+suits an agent that waits on a command exiting, with no time limit, rather
+than on a stream.
 `
 
 // watchLine is one event as --json prints it.
@@ -96,6 +103,7 @@ func runWatch(args []string) error {
 	debounce := fs.Duration("debounce", 3*time.Second, "merge database writes landing within this window into one line")
 	jsonOut := fs.Bool("json", false, "one JSON object per line")
 	lastID := fs.String("last-event-id", "", "resume after this event id (as printed, like 5f3a9c1e.12)")
+	once := fs.Bool("once", false, "exit after the first event line")
 	fs.Usage = func() { fmt.Fprint(fs.Output(), watchUsage) }
 	pos, err := positionals(fs, args)
 	if err != nil {
@@ -122,7 +130,7 @@ func runWatch(args []string) error {
 		}
 		out.header(c, a)
 		go watchArtifact(ctx, c, a, *lastID, *as, events)
-		return printEvents(ctx, out, events, *debounce, *all, []string{a.ID})
+		return printEvents(ctx, out, events, *debounce, *all, *once, []string{a.ID})
 	}
 	list, err := c.ListArtifacts()
 	if err != nil {
@@ -137,7 +145,7 @@ func runWatch(args []string) error {
 	for i, a := range list {
 		initial[i] = a.ID
 	}
-	return printEvents(ctx, out, events, *debounce, *all, initial)
+	return printEvents(ctx, out, events, *debounce, *all, *once, initial)
 }
 
 // watchArtifact forwards the events of one artifact until ctx ends,
@@ -235,8 +243,9 @@ func watchEvery(ctx context.Context, c *client.Client, initial []*store.Artifact
 // Once the streams of the initial artifacts are all caught up, a ready line
 // gives a checkpoint even when nothing happens; later ready frames
 // (reconnections, artifacts found later) only move the cursor their stream
-// resumes from.
-func printEvents(ctx context.Context, out *watchPrinter, events <-chan artifactEvent, debounce time.Duration, all bool, initial []string) error {
+// resumes from. With once, it returns after the first event line, printing
+// the pending database lines first.
+func printEvents(ctx context.Context, out *watchPrinter, events <-chan artifactEvent, debounce time.Duration, all, once bool, initial []string) error {
 	pending := map[string]*watchLine{}
 	flushed := make(chan *watchLine)
 	// flushBefore prints the pending lines whose last write comes before
@@ -346,6 +355,10 @@ func printEvents(ctx context.Context, out *watchPrinter, events <-chan artifactE
 			}
 			checkReady()
 		}
+		if once && out.printedEvent() {
+			flushBefore(0)
+			return nil
+		}
 	}
 }
 
@@ -442,15 +455,26 @@ func commentLine(e *client.CommentEvent, all bool) *watchLine {
 }
 
 type watchPrinter struct {
-	mu    sync.Mutex // headers and events are printed from different goroutines
-	json  bool
-	w     io.Writer
-	every bool // watching every artifact: lines name theirs
+	mu     sync.Mutex // headers and events are printed from different goroutines
+	json   bool
+	w      io.Writer
+	every  bool // watching every artifact: lines name theirs
+	events int  // event lines printed (not ready lines)
+}
+
+// printedEvent tells whether an event line (other than ready) was printed.
+func (p *watchPrinter) printedEvent() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.events > 0
 }
 
 func (p *watchPrinter) print(l *watchLine) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if l.Event != "ready" {
+		p.events++
+	}
 	if !p.every {
 		// A copy: printEvents keys pending db lines by l.Artifact.
 		c := *l

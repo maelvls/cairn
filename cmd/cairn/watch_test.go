@@ -75,7 +75,7 @@ func TestWatchPrintsInEventOrder(t *testing.T) {
 	events := make(chan artifactEvent)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { printEvents(ctx, p, events, time.Hour, false, []string{"a1"}); close(done) }()
+	go func() { printEvents(ctx, p, events, time.Hour, false, false, []string{"a1"}); close(done) }()
 	a := &store.Artifact{ID: "a1", Name: "guestbook"}
 	db := func(cursor string) artifactEvent {
 		return artifactEvent{a, &client.CommentEvent{Cursor: cursor, Name: "db.write", Data: json.RawMessage(`{"versionId":"v1"}`)}}
@@ -127,7 +127,7 @@ func runPrintEvents(t *testing.T, debounce time.Duration, initial []string, send
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		printEvents(ctx, &watchPrinter{w: &out, every: true}, events, debounce, false, initial)
+		printEvents(ctx, &watchPrinter{w: &out, every: true}, events, debounce, false, false, initial)
 		close(done)
 	}()
 	send(events)
@@ -345,7 +345,7 @@ func TestWatchDBWindowsFlushOneAfterAnother(t *testing.T) {
 	var out bytes.Buffer
 	done := make(chan error)
 	go func() {
-		done <- printEvents(ctx, &watchPrinter{w: &out}, events, 20*time.Millisecond, false, []string{"a1"})
+		done <- printEvents(ctx, &watchPrinter{w: &out}, events, 20*time.Millisecond, false, false, []string{"a1"})
 	}()
 	a := &store.Artifact{ID: "a1", Name: "guestbook"}
 	write := func(id string) {
@@ -360,5 +360,56 @@ func TestWatchDBWindowsFlushOneAfterAnother(t *testing.T) {
 	want := "[ev 1] db: 1 write to version v1 (cairn db query to see them)\n[ev 2] db: 1 write to version v1 (cairn db query to see them)\n"
 	if got := out.String(); got != want {
 		t.Fatalf("got\n%swant\n%s", got, want)
+	}
+}
+
+// With once, printEvents returns after the first event line: the ready line
+// and comments left out do not count, and the database lines pending on
+// other artifacts are printed before it returns.
+func TestWatchOnceStopsAfterFirstEvent(t *testing.T) {
+	db, ready, _ := everyEvents()
+	var out bytes.Buffer
+	events := make(chan artifactEvent)
+	done := make(chan error, 1)
+	go func() {
+		done <- printEvents(context.Background(), &watchPrinter{w: &out, every: true}, events, time.Hour, false, true, []string{"a1"})
+	}()
+	events <- ready(wa1, "e.4")
+	api := commentEvent(t, "comment.created", store.Comment{ID: "c0", Author: "Claude", Via: "api", Body: "done"})
+	api.Cursor = "e.5"
+	events <- artifactEvent{wa1, api} // the agent's own reply: left out
+	events <- db(wa2, "e.6")          // waits for its debounce window
+	c := commentEvent(t, "comment.created", store.Comment{ID: "c1", Author: "Ann", Via: "web", Body: "hi"})
+	c.Cursor = "e.7"
+	events <- artifactEvent{wa1, c}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("printEvents did not return after the first event")
+	}
+	want := "[ev e.4] ready: caught up, new events follow\n" +
+		"[ev e.6] poll (a2): db: 1 write to version v1 (cairn db query to see them)\n" +
+		"[ev e.7] guestbook (a1): comment c1 by Ann: hi\n"
+	if got := out.String(); got != want {
+		t.Fatalf("got\n%swant\n%s", got, want)
+	}
+
+	// A lone db write returns once its window closes.
+	out.Reset()
+	events = make(chan artifactEvent)
+	go func() {
+		done <- printEvents(context.Background(), &watchPrinter{w: &out}, events, 20*time.Millisecond, false, true, []string{"a1"})
+	}()
+	events <- db(wa1, "e.8")
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("printEvents did not return after the db line")
+	}
+	if want := "[ev e.8] db: 1 write to version v1 (cairn db query to see them)\n"; out.String() != want {
+		t.Fatalf("got\n%swant\n%s", out.String(), want)
 	}
 }
