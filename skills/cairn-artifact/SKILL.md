@@ -104,6 +104,11 @@ Public vs private: add `--public` to `push --create` (or
 the link can view and read data; private requires sign-in. Ask the user if
 unclear.
 
+Short address: `cairn artifact update <id> --slug plan-garage` makes
+`<host>/plan-garage/` the address of the latest version; the
+`/artifacts/<id>/latest/` link and earlier slugs redirect to it, so it is
+safe to rename. Load cairn.js with a relative `./cairn.js` so it works there.
+
 ### 4. Iterate vs release
 
 - **Iterating on work in progress** — overwrite the current version; its

@@ -5,7 +5,8 @@
  * load it with a relative <script src="./cairn.js"></script>.
  *
  * Two backends, same API:
- *  - remote: the page is served by Cairn under /artifacts/{id}/{vid}/ and all
+ *  - remote: the page is served by Cairn under /artifacts/{id}/{vid}/ (or
+ *    /{slug}/, the artifact named by <meta name="cairn:artifact">) and all
  *    calls proxy to the server APIs (auth travels with the session cookie).
  *    Under /artifacts/{id}/latest/ the page pins itself to the version that
  *    was newest when it loaded, so a push made while it is open never points
@@ -41,7 +42,14 @@
 (function (global) {
   'use strict';
 
+  // Under /{slug}/ (an artifact's short address) the path names no
+  // artifact: Cairn puts it in <meta name="cairn:artifact"> instead.
+  function pageMeta(name) {
+    var el = global.document && document.querySelector('meta[name="cairn:' + name + '"]');
+    return el ? el.getAttribute('content') : null;
+  }
   var match = location.pathname.match(/^\/(?:artifacts|shared)\/([^\/]+)\/([^\/]+)\/?/);
+  if (!match && pageMeta('artifact')) match = [null, pageMeta('artifact'), pageMeta('version') || 'latest'];
   var isRemote = location.protocol !== 'file:' && !!match;
   var artifactId = isRemote ? match[1] : 'debug-artifact';
   var versionId = isRemote ? match[2] : 'debug-version';

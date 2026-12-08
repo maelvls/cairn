@@ -34,7 +34,8 @@ node internal/server/web/ui_diff_test.mjs   # ui.diffLines/ui.hunks (viewer sour
   single-statement scanner (the driver executes multi-statement input
   otherwise!), batch = one transaction.
 - `internal/server/` — HTTP. `routes.go` is the route table. Serving model:
-  `/artifacts/{id}` 302→ `/artifacts/{id}/latest/`; a version is served at
+  `/artifacts/{id}` 302→ `/artifacts/{id}/latest/` (→ `/{slug}/` when the
+  artifact has a slug, see Invariants); a version is served at
   `/artifacts/{id}/{vid}/` (trailing slash, so relative paths resolve) where
   `{vid}` is a version id (pinned) or the alias `latest` (served in place, no
   redirect, so the address bar keeps following new pushes); SPA fallback only
@@ -117,6 +118,18 @@ node internal/server/web/ui_diff_test.mjs   # ui.diffLines/ui.hunks (viewer sour
 
 ## Invariants worth keeping
 
+- Slugs (`store/slugs.go`, `migrations/007_slugs.sql`): `artifacts.slug` is
+  the current one, `artifact_slugs` every slug ever set, so a slug is never
+  reassigned while its artifact exists and old short links keep working.
+  The current slug is canonical for the latest version: `/{slug}/…`
+  (`handleRoot` → `handleSlug`, slugs only) serves it in place, and
+  `/artifacts/{id}`, `/artifacts/{ref}/latest/…` and earlier slugs 302 there
+  after the read check (so private ids/slugs never leak). Pinned version URLs
+  and `/shared/` are never redirected. The path names no artifact there, so
+  HTML gets `<meta name="cairn:artifact|cairn:version">` injected
+  (`injectPageMeta`) and cairn.js reads it; `./cairn.js` under a slug is
+  always the built-in copy. Redirects are 302, never 301: a slug can move
+  back. New top-level routes must be added to `reservedSlugs`.
 - Versions are re-uploadable; replacement is a content-dir pointer swap
   (`SwapVersionContent`) + RemoveAll of the old dir. Never write into a live
   content dir.
@@ -152,6 +165,7 @@ node internal/server/web/ui_diff_test.mjs   # ui.diffLines/ui.hunks (viewer sour
   mtimes are not a safe validator across versions (deleting the newest
   version points `latest` back at older files).
 - The `{id}` segment of artifact routes is a *reference*: artifact id first,
-  else resource value/row id (409 on ambiguity). Handlers must use
+  then slug (current or earlier, `artifact_slugs`), else resource value/row
+  id (409 on ambiguity). Handlers must use
   `requestArtifact(r)` (set by `withArtifact`/`publicAware`) — never
   `r.PathValue("id")` — as the artifact id for storage paths and queries.

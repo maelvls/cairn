@@ -1,16 +1,20 @@
 package server
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"html"
 	"html/template"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/aloisdeniel/cairn/internal/server/web"
 	"github.com/aloisdeniel/cairn/internal/store"
@@ -66,7 +70,21 @@ func (s *Server) handleArtifactRedirect(w http.ResponseWriter, r *http.Request) 
 		writeNoVersion(w, err)
 		return
 	}
-	http.Redirect(w, r, "/artifacts/"+a.ID+"/"+latestVersionAlias+"/", http.StatusFound)
+	http.Redirect(w, r, latestPageURL(a, "", r.URL.RawQuery), http.StatusFound)
+}
+
+// latestPageURL is the address of an artifact's latest version, rest being
+// an escaped path inside it: /{slug}/rest when the artifact has a slug, else
+// /artifacts/{id}/latest/rest.
+func latestPageURL(a *store.Artifact, rest, rawQuery string) string {
+	u := "/artifacts/" + a.ID + "/" + latestVersionAlias + "/" + rest
+	if a.Slug != "" {
+		u = "/" + a.Slug + "/" + rest
+	}
+	if rawQuery != "" {
+		u += "?" + rawQuery
+	}
+	return u
 }
 
 // writeNoVersion reports a failed latest-version lookup on a page route.
@@ -91,6 +109,18 @@ func (s *Server) handleVersionPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ref := r.PathValue("vid")
+	if ref == latestVersionAlias && a.Slug != "" {
+		// The latest version of an artifact with a slug lives at /{slug}/:
+		// older links (by id or earlier slug) move there. Pinned version
+		// URLs stay as they are.
+		parts := strings.SplitN(r.URL.EscapedPath(), "/", 5) // "", artifacts, id, latest, rest
+		rest := ""
+		if len(parts) == 5 {
+			rest = parts[4]
+		}
+		http.Redirect(w, r, latestPageURL(a, rest, r.URL.RawQuery), http.StatusFound)
+		return
+	}
 	v, err := s.versionByRef(a.ID, ref)
 	if err != nil {
 		if ref == latestVersionAlias {
@@ -107,7 +137,7 @@ func (s *Server) handleVersionPage(w http.ResponseWriter, r *http.Request) {
 	}
 	rel := r.PathValue("path")
 	artifactPageHeaders(w)
-	s.serveVersionFile(w, r, a, v, rel)
+	s.serveVersionFile(w, r, a, v, rel, false)
 }
 
 // serveContentFile serves one file of a version's content dir. A content dir
@@ -126,7 +156,11 @@ func (s *Server) handleVersionNoSlash(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, r.URL.Path+"/", http.StatusMovedPermanently)
 }
 
-func (s *Server) serveVersionFile(w http.ResponseWriter, r *http.Request, a *store.Artifact, v *store.Version, rel string) {
+// serveVersionFile serves one file of a version. onSlug is set when the page
+// is served under /{slug}/ rather than /artifacts/{id}/{vid}/: HTML pages
+// then carry the artifact id in a <meta> tag (cairn.js cannot read it from
+// the path), and cairn.js is always Cairn's own, which knows that tag.
+func (s *Server) serveVersionFile(w http.ResponseWriter, r *http.Request, a *store.Artifact, v *store.Version, rel string, onSlug bool) {
 	root := s.layout.ContentDir(a.ID, v.ContentDir)
 	clean, ok := cleanRequestPath(rel)
 	if !ok {
@@ -140,7 +174,7 @@ func (s *Server) serveVersionFile(w http.ResponseWriter, r *http.Request, a *sto
 	// can load it with a relative <script src="./cairn.js"> that also works
 	// when the directory is opened locally (drop the file next to index.html).
 	if clean == "cairn.js" {
-		if _, err := os.Stat(filepath.Join(root, "cairn.js")); err != nil {
+		if _, err := os.Stat(filepath.Join(root, "cairn.js")); err != nil || onSlug {
 			s.serveCairnJS(w, r)
 			return
 		}
@@ -169,7 +203,7 @@ func (s *Server) serveVersionFile(w http.ResponseWriter, r *http.Request, a *sto
 		// SPA fallback: extension-less paths negotiated as HTML get
 		// index.html; real assets 404 so missing files fail loudly.
 		if path.Ext(clean) == "" && acceptsHTML(r) {
-			serveContentFile(w, r, v, filepath.Join(root, "index.html"))
+			serveVersionContent(w, r, a, v, filepath.Join(root, "index.html"), onSlug)
 			return
 		}
 		http.NotFound(w, r)
@@ -184,7 +218,53 @@ func (s *Server) serveVersionFile(w http.ResponseWriter, r *http.Request, a *sto
 		http.NotFound(w, r)
 		return
 	}
-	serveContentFile(w, r, v, target)
+	serveVersionContent(w, r, a, v, target, onSlug)
+}
+
+// serveVersionContent is serveContentFile, plus the page tag of a slug page.
+func serveVersionContent(w http.ResponseWriter, r *http.Request, a *store.Artifact, v *store.Version, name string, onSlug bool) {
+	ext := strings.ToLower(filepath.Ext(name))
+	if !onSlug || (ext != ".html" && ext != ".htm") {
+		serveContentFile(w, r, v, name)
+		return
+	}
+	b, err := os.ReadFile(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	sum := sha256.Sum256([]byte(v.ContentDir + "\x00" + a.ID))
+	w.Header().Set("ETag", `"`+hex.EncodeToString(sum[:8])+`"`)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(injectPageMeta(b, a.ID, v.ID)))
+}
+
+// pageTopTags are the tags injectPageMeta inserts after, in order of choice.
+var pageTopTags = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)<head(?:\s[^>]*)?>`),
+	regexp.MustCompile(`(?i)<html(?:\s[^>]*)?>`),
+	regexp.MustCompile(`(?i)<!doctype[^>]*>`),
+}
+
+// injectPageMeta puts <meta name="cairn:artifact"> and <meta
+// name="cairn:version"> at the top of an HTML page, ahead of any script:
+// right after <head>, else after <html>, else after the doctype, else first.
+// The version is the one actually served, so cairn.js talks to the version
+// the page came from even if a push lands before it would have pinned one.
+func injectPageMeta(page []byte, artifactID, versionID string) []byte {
+	tag := []byte(`<meta name="cairn:artifact" content="` + html.EscapeString(artifactID) +
+		`"><meta name="cairn:version" content="` + html.EscapeString(versionID) + `">`)
+	at := 0
+	for _, re := range pageTopTags {
+		if loc := re.FindIndex(page); loc != nil {
+			at = loc[1]
+			break
+		}
+	}
+	out := make([]byte, 0, len(page)+len(tag))
+	out = append(out, page[:at]...)
+	out = append(out, tag...)
+	return append(out, page[at:]...)
 }
 
 func mustEval(p string) string {
@@ -288,7 +368,7 @@ func (s *Server) handleLogoutPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
-		http.NotFound(w, r)
+		s.handleSlug(w, r)
 		return
 	}
 	u, err := s.currentUser(r)
@@ -362,4 +442,50 @@ func (s *Server) templates() *template.Template {
 		s.tmpl = template.Must(template.ParseFS(web.Templates, "*.html"))
 	})
 	return s.tmpl
+}
+
+// handleSlug serves an artifact's short address: /{slug}/[{path...}] is its
+// latest version, served in place like /artifacts/{id}/latest/ (which, like
+// /artifacts/{id}, redirects here once the artifact has a slug). An earlier
+// slug redirects to the current one, path and query kept; with no current
+// slug, to /artifacts/{id}/latest/. Only slugs are looked up here (not ids
+// or resources): the root namespace belongs to slugs.
+func (s *Server) handleSlug(w http.ResponseWriter, r *http.Request) {
+	slug, rest, hasSlash := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/")
+	if store.ValidateSlug(slug) != nil {
+		http.NotFound(w, r)
+		return
+	}
+	a, err := s.store.ArtifactBySlug(slug)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	// Check access before redirecting, so the id or current slug of a
+	// private artifact is not shown to visitors who are not signed in.
+	if !s.pageAuth(w, r, a) {
+		return
+	}
+	v, err := s.store.LatestVersion(a.ID)
+	if err != nil {
+		writeNoVersion(w, err)
+		return
+	}
+	if a.Slug != slug {
+		http.Redirect(w, r, latestPageURL(a, rest, r.URL.RawQuery), http.StatusFound)
+		return
+	}
+	if !hasSlash {
+		// A trailing slash, so relative asset paths resolve inside the page.
+		target := "/" + slug + "/"
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, target, http.StatusFound)
+		return
+	}
+	// Same URL, new content after each push: always revalidate.
+	w.Header().Set("Cache-Control", "no-cache")
+	artifactPageHeaders(w)
+	s.serveVersionFile(w, r, a, v, strings.TrimPrefix(r.URL.Path, "/"+slug+"/"), true)
 }

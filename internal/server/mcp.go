@@ -312,6 +312,11 @@ func (s *Server) mcpURL(aid, vid string) string {
 	return strings.TrimRight(s.cfg.BaseURL, "/") + "/artifacts/" + aid + "/" + vid + "/"
 }
 
+// slugURL is the external short address of an artifact with a slug.
+func (s *Server) slugURL(slug string) string {
+	return strings.TrimRight(s.cfg.BaseURL, "/") + "/" + slug
+}
+
 // mcpViewerURL is the external URL of an artifact in the viewer, where
 // people see its versions and comment.
 func (s *Server) mcpViewerURL(aid string) string {
@@ -421,7 +426,7 @@ func object(required []string, props map[string]any) map[string]any {
 func str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 
 var (
-	artifactProp = str("Artifact id (or a resource value associated with the artifact).")
+	artifactProp = str("Artifact id, slug, or a resource value associated with the artifact.")
 	versionProp  = str("Version id. Defaults to the latest version.")
 	filesProp    = map[string]any{
 		"type":        "array",
@@ -596,12 +601,13 @@ var mcpTools = []mcpTool{
 	},
 	{
 		name:        "update_artifact",
-		description: "Rename an artifact, change its description, or make it public or private.",
+		description: "Rename an artifact, change its description, make it public or private, or give it a short address (slug): /{slug} on this server. Changing the slug keeps earlier slugs and the /artifacts/{id} address working.",
 		schema: object([]string{"artifact"}, map[string]any{
 			"artifact":    artifactProp,
 			"name":        str("New name."),
 			"description": str("New description."),
 			"public":      map[string]any{"type": "boolean", "description": "true: viewable without signing in."},
+			"slug":        str("Short address, e.g. plan-garage for /plan-garage: lowercase letters, digits and dashes. Empty string removes the current slug (earlier links keep working)."),
 		}),
 		call: func(s *Server, r *http.Request, raw json.RawMessage) (any, error) {
 			args, err := decodeArgs[struct {
@@ -618,7 +624,11 @@ var mcpTools = []mcpTool{
 			if err := s.mcpJSON(r, "PATCH", "/api/artifacts/"+url.PathEscape(args.Artifact), args.artifactRequest, &a); err != nil {
 				return nil, err
 			}
-			return map[string]any{"artifact": a, "url": s.mcpURL(a.ID, "")}, nil
+			out := map[string]any{"artifact": a, "url": s.mcpURL(a.ID, "")}
+			if a.Slug != "" {
+				out["shortUrl"] = s.slugURL(a.Slug)
+			}
+			return out, nil
 		},
 	},
 	{

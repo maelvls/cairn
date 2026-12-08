@@ -104,7 +104,8 @@ image yourself instead: `docker build -t cairn .`
 | URL | Meaning |
 |---|---|
 | `/` | gallery of artifacts (any signed-in user) |
-| `/artifacts/{id}` | redirects to `/artifacts/{id}/latest/` |
+| `/{slug}/` | the latest version of an artifact with a slug, full screen; earlier slugs redirect here |
+| `/artifacts/{id}` | redirects to `/artifacts/{id}/latest/` (to `/{slug}/` when the artifact has a slug) |
 | `/artifacts/{id}/latest/` | the latest version, full screen: a stable link that keeps following new pushes |
 | `/artifacts/{id}/{versionId}/` | one specific version, full screen (pinned) |
 | `/shared/{id}` | viewer, following the latest version |
@@ -116,6 +117,22 @@ Private artifacts redirect anonymous visitors to `/login?next=…`. Because a
 version is always served under its own directory URL, relative paths inside
 the SPA (`./app.js`, `fetch('data.json')`) just work; extension-less paths
 fall back to `index.html` for client-side routing, missing assets 404.
+
+Slugs: give an artifact a short address with `cairn artifact update <id>
+--slug plan-garage` (or the viewer's *Edit* dialog, or `PATCH
+/api/artifacts/{id}` with `{"slug": "plan-garage"}`), then share
+`<host>/plan-garage`. A slug is 1–64 lowercase letters, digits and dashes.
+The current slug is the artifact's address: `/plan-garage/` serves its
+latest version, and `/artifacts/{id}`, `/artifacts/{id}/latest/…` and
+earlier slugs redirect there (path and query kept), so changing the slug
+never breaks a link. A slug stays reserved to its artifact until the
+artifact is deleted. Version-pinned URLs (`/artifacts/{id}/{versionId}/`)
+and the viewer (`/shared/…`) are not redirected. Slugs are also accepted
+wherever an artifact id is (`/shared/plan-garage`, `/api/artifacts/plan-garage`).
+`--no-slug` (or `"slug": ""`) removes the current slug: earlier slugs then
+redirect to `/artifacts/{id}/latest/`. Pages served under `/{slug}/` get
+`<meta name="cairn:artifact">` added at the top so `cairn.js` knows its
+artifact; `./cairn.js` there is always the server's copy.
 
 Which full-screen link to share: `/artifacts/{id}/latest/` always shows the
 newest version; a URL with a version id never changes version. `cairn push`
@@ -267,8 +284,8 @@ GET    /api/users                           directory: id, name, email (any auth
 GET    /api/artifacts                       ?name= ?limit= ?offset=  most recently updated first, with
                                             latestVersion (+ thumbnail URL when captured), versionCount,
                                             openComments, pinned
-POST   /api/artifacts                       {name, description, public}
-GET|PATCH|DELETE /api/artifacts/{id}
+POST   /api/artifacts                       {name, description, public, slug}
+GET|PATCH|DELETE /api/artifacts/{id}         PATCH {name, description, public, slug}; "slug": "" clears it
 PUT|DELETE /api/artifacts/{id}/pin          pin for the calling user
 POST   /api/artifacts/{id}/resources        {type, value}
 DELETE /api/artifacts/{id}/resources/{rid}

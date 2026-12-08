@@ -345,7 +345,8 @@
   // The full-screen page that keeps following the latest version: what the
   // viewer hands out while it follows the latest itself. The frame stays on
   // fullURL(S.current), so one page load never mixes two versions.
-  const latestURL = () => '/artifacts/' + S.a.id + '/latest/';
+  // With a slug, the latest version lives at /{slug}/ (/artifacts/{id}/latest/ redirects there).
+  const latestURL = () => S.a.slug ? '/' + S.a.slug + '/' : '/artifacts/' + S.a.id + '/latest/';
   const viewerURL = v => '/shared/' + S.a.id + (v ? '/' + v.id : '');
   const titleOf = a => a.description && a.description.length <= 90 ? a.description : a.name;
   const openThreads = () => S.comments.filter(c => !c.parentId && !c.resolvedAt).length;
@@ -664,6 +665,8 @@
       h('h2', titleOf(S.a)),
       h('dl.kv',
         h('dt', 'name'), h('dd.mono', S.a.name),
+        S.a.slug ? [h('dt', 'slug'), h('dd.mono', '/' + S.a.slug)] : null,
+        oldSlugs().length ? [h('dt', 'old slugs'), h('dd.mono', {title: 'Still redirect here'}, oldSlugs().map(x => '/' + x).join(', '))] : null,
         S.a.description && titleOf(S.a) !== S.a.description ? [h('dt', 'about'), h('dd', S.a.description)] : null,
         author ? [h('dt', 'created by'), h('dd', userLabel(author))] : null,
         h('dt', 'created'), h('dd', {title: fullDate(S.a.createdAt)}, ago(S.a.createdAt)),
@@ -731,14 +734,23 @@
     ];
   }
 
+  // Earlier slugs of the artifact: they keep redirecting to it.
+  const oldSlugs = () => (S.a.slugs || []).filter(x => x !== S.a.slug);
   async function editArtifact() {
     const v = await ask({title: 'Edit artifact', ok: 'Save', fields: [
       {name: 'description', label: 'title', value: S.a.description},
       {name: 'name', label: 'name (used by the CLI and agents)', value: S.a.name, required: true},
+      {name: 'slug', label: 'slug: short address ' + location.host + '/… (old slugs and links keep working)', value: S.a.slug || ''},
     ]});
     if (!v) return;
     try {
-      Object.assign(S.a, await patch(base, {name: v.name.trim(), description: v.description.trim()}));
+      const body = {name: v.name.trim(), description: v.description.trim()};
+      const slug = v.slug.trim().toLowerCase();
+      if (slug !== (S.a.slug || '')) body.slug = slug;
+      const updated = await patch(base, body);
+      if (!updated.slug) delete S.a.slug;
+      Object.assign(S.a, updated);
+      if (body.slug !== undefined) toast(S.a.slug ? 'Short address: ' + location.host + '/' + S.a.slug : 'Slug removed; earlier links keep working');
       renderHeader(); renderPanel();
     } catch (e) { fail(e); }
   }
