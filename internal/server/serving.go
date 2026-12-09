@@ -7,12 +7,12 @@ import (
 	"errors"
 	"html"
 	"html/template"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -66,11 +66,70 @@ func (s *Server) handleArtifactRedirect(w http.ResponseWriter, r *http.Request) 
 	if !s.pageAuth(w, r, a) {
 		return
 	}
-	if _, err := s.store.LatestVersion(a.ID); err != nil {
+	v, err := s.store.LatestVersion(a.ID)
+	if err != nil {
 		writeNoVersion(w, err)
 		return
 	}
-	http.Redirect(w, r, latestPageURL(a, "", r.URL.RawQuery), http.StatusFound)
+	http.Redirect(w, r, s.latestURL(a, v, "", r.URL.RawQuery), http.StatusFound)
+}
+
+// latestURL is latestPageURL for an artifact whose latest version is v (nil
+// when unknown): a version that bundles a cairn.js from before slugs stays
+// at /artifacts/{id}/latest/, the only address that copy understands.
+func (s *Server) latestURL(a *store.Artifact, v *store.Version, rest, rawQuery string) string {
+	if a.Slug != "" && v != nil && s.bundlesOldCairnJS(a, v) {
+		bare := *a
+		bare.Slug = ""
+		a = &bare
+	}
+	return latestPageURL(a, rest, rawQuery)
+}
+
+// bundlesOldCairnJS reports whether a version carries its own copy of
+// cairn.js written before slugs, in a .js file or inlined in a page. Such a
+// copy finds the artifact in the path only (/artifacts/{id}/{vid}/): under
+// /{slug}/ it would ignore <meta name="cairn:artifact"> and fall back to its
+// local debug backend. The copy at the root, ./cairn.js, does not count:
+// under a slug Cairn serves its own in its place. The answer is cached by
+// content dir, which never changes once written.
+func (s *Server) bundlesOldCairnJS(a *store.Artifact, v *store.Version) bool {
+	root := s.layout.ContentDir(a.ID, v.ContentDir)
+	if old, ok := s.oldCairnJS.Load(root); ok {
+		return old.(bool)
+	}
+	old := false
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || old {
+			return nil
+		}
+		if rel, _ := filepath.Rel(root, p); rel == "cairn.js" {
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(p)) {
+		case ".js", ".mjs", ".html", ".htm":
+		default:
+			return nil
+		}
+		if info, err := d.Info(); err != nil || info.Size() > 8<<20 {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err == nil && isOldCairnJS(b) {
+			old = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	s.oldCairnJS.Store(root, old)
+	return old
+}
+
+// isOldCairnJS tells a cairn.js from before slugs: it has the debug
+// fallback ('debug-artifact') but never looks for the cairn: meta tags. Both
+// strings are literals, so they survive minification.
+func isOldCairnJS(b []byte) bool {
+	return bytes.Contains(b, []byte("'debug-artifact'")) && !bytes.Contains(b, []byte(`name="cairn:`))
 }
 
 // latestPageURL is the address of an artifact's latest version, rest being
@@ -109,7 +168,16 @@ func (s *Server) handleVersionPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ref := r.PathValue("vid")
-	if ref == latestVersionAlias && a.Slug != "" {
+	v, err := s.versionByRef(a.ID, ref)
+	if err != nil {
+		if ref == latestVersionAlias {
+			writeNoVersion(w, err)
+			return
+		}
+		http.NotFound(w, r)
+		return
+	}
+	if ref == latestVersionAlias && a.Slug != "" && !s.bundlesOldCairnJS(a, v) {
 		// The latest version of an artifact with a slug lives at /{slug}/:
 		// older links (by id or earlier slug) move there. Pinned version
 		// URLs stay as they are.
@@ -119,15 +187,6 @@ func (s *Server) handleVersionPage(w http.ResponseWriter, r *http.Request) {
 			rest = parts[4]
 		}
 		http.Redirect(w, r, latestPageURL(a, rest, r.URL.RawQuery), http.StatusFound)
-		return
-	}
-	v, err := s.versionByRef(a.ID, ref)
-	if err != nil {
-		if ref == latestVersionAlias {
-			writeNoVersion(w, err)
-			return
-		}
-		http.NotFound(w, r)
 		return
 	}
 	if ref == latestVersionAlias {
@@ -239,16 +298,6 @@ func serveVersionContent(w http.ResponseWriter, r *http.Request, a *store.Artifa
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(injectPageMeta(b, a.ID, v.ID)))
 }
 
-// pageTopTags are the tags injectPageMeta inserts after, in order of choice.
-var pageTopTags = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)<head(?:\s[^>]*)?>`),
-	regexp.MustCompile(`(?i)<html(?:\s[^>]*)?>`),
-	regexp.MustCompile(`(?i)<!doctype[^>]*>`),
-}
-
-// firstScript finds the first script tag: the meta tags must come before it.
-var firstScript = regexp.MustCompile(`(?i)<script[\s>]`)
-
 // injectPageMeta puts <meta name="cairn:artifact"> and <meta
 // name="cairn:version"> at the top of an HTML page, ahead of any script:
 // right after <head>, else after <html>, else after the doctype, else first,
@@ -258,22 +307,151 @@ var firstScript = regexp.MustCompile(`(?i)<script[\s>]`)
 func injectPageMeta(page []byte, artifactID, versionID string) []byte {
 	tag := []byte(`<meta name="cairn:artifact" content="` + html.EscapeString(artifactID) +
 		`"><meta name="cairn:version" content="` + html.EscapeString(versionID) + `">`)
-	at := 0
-	for _, re := range pageTopTags {
-		if loc := re.FindIndex(page); loc != nil {
-			at = loc[1]
-			break
-		}
-	}
-	// A script ahead of that point (e.g. before <head>) would run before
-	// the tags exist: put them in front of it instead.
-	if loc := firstScript.FindIndex(page); loc != nil && loc[0] < at {
-		at = loc[0]
-	}
+	at := metaInsertPoint(page)
 	out := make([]byte, 0, len(page)+len(tag))
 	out = append(out, page[:at]...)
 	out = append(out, tag...)
 	return append(out, page[at:]...)
+}
+
+// metaInsertPoint is where injectPageMeta puts its tags. It reads tags the
+// way a browser would, enough to skip what is not a tag: comments (an
+// example <script> or <head> in one must not swallow the meta tags),
+// quoted attribute values, and the text of raw-text elements (<script>,
+// <style>, <textarea>, <title>…). It stops at <head> or at the first
+// <script>, whichever comes first.
+func metaInsertPoint(page []byte) int {
+	htmlEnd, doctype := -1, -1
+	i := 0
+	for i < len(page) {
+		lt := bytes.IndexByte(page[i:], '<')
+		if lt < 0 {
+			break
+		}
+		i += lt
+		rest := page[i:]
+		switch {
+		case bytes.HasPrefix(rest, []byte("<!--")):
+			end := bytes.Index(rest[4:], []byte("-->"))
+			if end < 0 {
+				i = len(page)
+			} else {
+				i += 4 + end + 3
+			}
+			continue
+		case len(rest) > 1 && (rest[1] == '!' || rest[1] == '?'):
+			// Doctype or another declaration: up to the next '>'.
+			end := bytes.IndexByte(rest, '>')
+			if end < 0 {
+				i = len(page)
+				continue
+			}
+			if doctype < 0 && len(rest) >= 9 && strings.EqualFold(string(rest[2:9]), "doctype") {
+				doctype = i + end + 1
+			}
+			i += end + 1
+			continue
+		case len(rest) > 1 && rest[1] == '/':
+			end := bytes.IndexByte(rest, '>')
+			if end < 0 {
+				i = len(page)
+				continue
+			}
+			i += end + 1
+			continue
+		case len(rest) < 2 || !isASCIILetter(rest[1]):
+			i++ // a lone '<' in text
+			continue
+		}
+		name, end := scanStartTag(rest)
+		switch name {
+		case "script":
+			// The tags must exist before the first script runs.
+			if htmlEnd >= 0 {
+				return htmlEnd
+			}
+			if doctype >= 0 {
+				return doctype
+			}
+			return 0
+		case "head":
+			// Right after <head>: a later script comes after the tags.
+			return i + end
+		case "html":
+			if htmlEnd < 0 {
+				htmlEnd = i + end
+			}
+		}
+		i += end
+		if rawTextElements[name] {
+			closer := []byte("</" + name)
+			j := indexFold(page[i:], closer)
+			if j < 0 {
+				break
+			}
+			i += j
+		}
+	}
+	switch {
+	case htmlEnd >= 0:
+		return htmlEnd
+	case doctype >= 0:
+		return doctype
+	}
+	return 0
+}
+
+// rawTextElements hold text, not tags, up to their closing tag.
+var rawTextElements = map[string]bool{
+	"script": true, "style": true, "textarea": true, "title": true,
+	"xmp": true, "iframe": true, "noembed": true, "noframes": true, "plaintext": true,
+}
+
+// scanStartTag reads the start tag at the beginning of b ("<name ...>"),
+// quoted attribute values included, and returns its lowercased name and its
+// length (all of b when it is not closed).
+func scanStartTag(b []byte) (name string, n int) {
+	j := 1
+	for j < len(b) && !isTagNameEnd(b[j]) {
+		j++
+	}
+	name = strings.ToLower(string(b[1:j]))
+	var quote byte
+	for ; j < len(b); j++ {
+		c := b[j]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			// A quote only opens a value right after '=' (spaces allowed).
+			k := j - 1
+			for k > 0 && isHTMLSpace(b[k]) {
+				k--
+			}
+			if b[k] == '=' {
+				quote = c
+			}
+		case c == '>':
+			return name, j + 1
+		}
+	}
+	return name, len(b)
+}
+
+func isASCIILetter(c byte) bool { return c|0x20 >= 'a' && c|0x20 <= 'z' }
+func isHTMLSpace(c byte) bool   { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' }
+func isTagNameEnd(c byte) bool  { return isHTMLSpace(c) || c == '>' || c == '/' }
+
+// indexFold is bytes.Index, ASCII case-insensitive.
+func indexFold(s, sep []byte) int {
+	for i := 0; i+len(sep) <= len(s); i++ {
+		if bytes.EqualFold(s[i:i+len(sep)], sep) {
+			return i
+		}
+	}
+	return -1
 }
 
 func mustEval(p string) string {
@@ -475,13 +653,22 @@ func (s *Server) handleSlug(w http.ResponseWriter, r *http.Request) {
 	if !s.pageAuth(w, r, a) {
 		return
 	}
+	v, err := s.store.LatestVersion(a.ID)
 	if a.Slug != slug {
-		http.Redirect(w, r, latestPageURL(a, rest, r.URL.RawQuery), http.StatusFound)
+		// An earlier slug, versions or not.
+		if err != nil {
+			v = nil
+		}
+		http.Redirect(w, r, s.latestURL(a, v, rest, r.URL.RawQuery), http.StatusFound)
 		return
 	}
-	v, err := s.store.LatestVersion(a.ID)
 	if err != nil {
 		writeNoVersion(w, err)
+		return
+	}
+	if s.bundlesOldCairnJS(a, v) {
+		// Its own cairn.js only understands /artifacts/{id}/latest/.
+		http.Redirect(w, r, s.latestURL(a, v, rest, r.URL.RawQuery), http.StatusFound)
 		return
 	}
 	if !hasSlash {

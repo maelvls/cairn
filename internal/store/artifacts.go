@@ -167,9 +167,34 @@ func (s *Store) ArtifactSummaries(userID string) ([]*ArtifactSummary, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) UpdateArtifact(id, name, description string, public bool) error {
-	return s.exec1(`UPDATE artifacts SET name = ?, description = ?, public = ?, updated_at = ? WHERE id = ?`,
+// UpdateArtifact sets an artifact's name, description and visibility, and
+// its slug when slug is not nil (as SetArtifactSlug, "" clearing it), all in
+// one transaction: a refused slug leaves the artifact as it was.
+func (s *Store) UpdateArtifact(id, name, description string, public bool, slug *string) error {
+	if slug != nil && *slug != "" {
+		if err := ValidateSlug(*slug); err != nil {
+			return err
+		}
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`UPDATE artifacts SET name = ?, description = ?, public = ?, updated_at = ? WHERE id = ?`,
 		name, description, public, now(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	if slug != nil {
+		if err := setSlugTx(tx, id, *slug); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) DeleteArtifact(id string) error {

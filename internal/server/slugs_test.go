@@ -1,7 +1,9 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -123,6 +125,12 @@ func TestInjectPageMeta(t *testing.T) {
 		"<HTML><body>":  "<HTML>" + tag + "<body>",
 		"<h1>bare</h1>": tag + "<h1>bare</h1>",
 		"<html><script src=cairn.js></script><head>": "<html>" + tag + "<script src=cairn.js></script><head>",
+		// Comments, attribute values and raw text are not tags.
+		`<!-- Example: <script src="cairn.js"></script> --><head><script src=cairn.js></script>`: `<!-- Example: <script src="cairn.js"></script> --><head>` + tag + `<script src=cairn.js></script>`,
+		`<!doctype html><!-- <head> --><html data-x="<head>"><head>`:                             `<!doctype html><!-- <head> --><html data-x="<head>"><head>` + tag,
+		`<html><title><head></title><HEAD class='a>b'><script>`:                                  `<html><title><head></title><HEAD class='a>b'>` + tag + `<script>`,
+		`<!DOCTYPE html><body><p>x</p>`:                                                          `<!DOCTYPE html>` + tag + `<body><p>x</p>`,
+		"<!-- unclosed <head>":                                                                   tag + "<!-- unclosed <head>",
 	} {
 		if got := string(injectPageMeta([]byte(in), "A", "V")); got != want {
 			t.Errorf("inject %q:\n got %q\nwant %q", in, got, want)
@@ -145,6 +153,14 @@ func TestSlugConflictsAndValidation(t *testing.T) {
 		}
 	}
 	admin.mustDo("POST", "/api/artifacts", map[string]any{"name": "third", "slug": "first"}, nil, http.StatusConflict)
+
+	// A PATCH whose slug is refused changes nothing else either.
+	admin.mustDo("PATCH", "/api/artifacts/"+other, map[string]any{"name": "renamed", "public": false, "slug": "first"}, nil, http.StatusConflict)
+	var still store.Artifact
+	admin.mustDo("GET", "/api/artifacts/"+other, nil, &still, http.StatusOK)
+	if still.Name != "other" || !still.Public || still.Slug != "" {
+		t.Errorf("refused PATCH changed the artifact: %+v", still)
+	}
 
 	for _, sl := range []string{"Plan", "-a", "a-", "a_b", "api", "artifacts", "latest", "a/b", strings.Repeat("a", 65), "697ba01e-ac60-4494-b35d-3b8ef34b4b66"} {
 		if resp, _ := setSlugReq(admin, other, sl); resp.StatusCode != http.StatusBadRequest {
@@ -189,5 +205,82 @@ func TestSlugPrivateArtifact(t *testing.T) {
 	resp.Body.Close()
 	if loc := resp.Header.Get("Location"); !strings.HasPrefix(loc, "/login") || strings.Contains(loc, "secret") {
 		t.Errorf("anonymous private id address: %d %q", resp.StatusCode, loc)
+	}
+}
+
+// Cairn's own cairn.js is never taken for one from before slugs.
+func TestIsOldCairnJS(t *testing.T) {
+	b, err := os.ReadFile("web/cairn.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if isOldCairnJS(b) {
+		t.Error("web/cairn.js taken for an old copy")
+	}
+}
+
+// A version that bundles a cairn.js from before slugs (it reads the
+// artifact from the path only) stays at /artifacts/{id}/latest/: the slug
+// redirects there instead of serving it. A copy at the root does not count,
+// since Cairn serves its own ./cairn.js under a slug.
+func TestSlugOldCairnJS(t *testing.T) {
+	_, ts := testServer(t)
+	admin, aid, _ := setupArtifact(t, ts.URL, true)
+	admin.mustDo("PATCH", "/api/artifacts/"+aid, map[string]any{"slug": "old-lib"}, nil, http.StatusOK)
+	admin.mustDo("PATCH", "/api/artifacts/"+aid, map[string]any{"slug": "vieux"}, nil, http.StatusOK)
+
+	oldLib := "var artifactId = isRemote ? match[1] : 'debug-artifact';"
+	push := func(files map[string]string) {
+		t.Helper()
+		resp := admin.upload("POST", "/api/artifacts/"+aid+"/versions", zipFrom(t, files), map[string]string{"name": "v"})
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("push: %d", resp.StatusCode)
+		}
+	}
+	loc := func(path string) string {
+		t.Helper()
+		resp := get(t, ts.URL+path, "", "text/html")
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusFound {
+			return fmt.Sprint(resp.StatusCode)
+		}
+		return resp.Header.Get("Location")
+	}
+	idURL := "/artifacts/" + aid + "/latest/"
+
+	for name, files := range map[string]map[string]string{
+		"old copy in lib/": {"index.html": "<h1>v2</h1><script src=lib/cairn.js></script>", "lib/cairn.js": oldLib},
+		"old copy inlined": {"index.html": "<h1>v2</h1><script>" + oldLib + "</script>"},
+	} {
+		push(files)
+		if got := loc("/vieux/sub/?x=1"); got != idURL+"sub/?x=1" {
+			t.Errorf("%s: slug: %q, want %q", name, got, idURL+"sub/?x=1")
+		}
+		if got := loc("/old-lib/"); got != idURL {
+			t.Errorf("%s: earlier slug: %q, want %q", name, got, idURL)
+		}
+		if got := loc("/artifacts/" + aid); got != idURL {
+			t.Errorf("%s: id: %q, want %q", name, got, idURL)
+		}
+		resp := get(t, ts.URL+idURL, "", "text/html")
+		if b := body(t, resp); resp.StatusCode != http.StatusOK || !strings.Contains(b, "v2") {
+			t.Errorf("%s: %s: %d %.100q", name, idURL, resp.StatusCode, b)
+		}
+	}
+
+	// A current cairn.js, or an old one at the root: the slug serves it.
+	for name, files := range map[string]map[string]string{
+		"current copy":     {"index.html": "<h1>v3</h1>", "lib/cairn.js": oldLib + `document.querySelector('meta[name="cairn:' + n + '"]')`},
+		"old copy at root": {"index.html": "<h1>v3</h1><script src=cairn.js></script>", "cairn.js": oldLib},
+	} {
+		push(files)
+		if got := loc(idURL); got != "/vieux/" {
+			t.Errorf("%s: %s: %q, want /vieux/", name, idURL, got)
+		}
+		resp := get(t, ts.URL+"/vieux/", "", "text/html")
+		if b := body(t, resp); resp.StatusCode != http.StatusOK || !strings.Contains(b, "v3") {
+			t.Errorf("%s: /vieux/: %d %.100q", name, resp.StatusCode, b)
+		}
 	}
 }

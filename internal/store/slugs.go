@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"regexp"
@@ -66,6 +67,14 @@ func (s *Store) SetArtifactSlug(artifactID, slug string) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := setSlugTx(tx, artifactID, slug); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// setSlugTx is SetArtifactSlug inside tx, the slug already validated.
+func setSlugTx(tx *sql.Tx, artifactID, slug string) error {
 	// Write first: the transaction takes SQLite's write lock up front, so a
 	// concurrent claim of the same slug waits instead of failing on a stale
 	// read, and an unknown artifact is ErrNotFound rather than a foreign-key
@@ -89,7 +98,7 @@ func (s *Store) SetArtifactSlug(artifactID, slug string) error {
 			return ErrSlugTaken
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // ArtifactBySlug returns the artifact a slug names: its current slug or one

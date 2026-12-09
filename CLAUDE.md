@@ -127,9 +127,14 @@ node internal/server/web/ui_diff_test.mjs   # ui.diffLines/ui.hunks (viewer sour
   after the read check (so private ids/slugs never leak). Pinned version URLs
   and `/shared/` are never redirected. The path names no artifact there, so
   HTML gets `<meta name="cairn:artifact|cairn:version">` injected
-  (`injectPageMeta`) and cairn.js reads it; `./cairn.js` under a slug is
-  always the built-in copy. Redirects are 302, never 301: a slug can move
-  back. New top-level routes must be added to `reservedSlugs`.
+  (`injectPageMeta`, which skips comments, attribute values and raw text)
+  and cairn.js reads it; `./cairn.js` under a slug is always the built-in
+  copy. A latest version that bundles another copy of cairn.js from before
+  slugs (`bundlesOldCairnJS`, cached by content dir) stays at
+  `/artifacts/{id}/latest/` and its slugs 302 there instead. Redirects are
+  302, never 301: a slug can move back. New top-level routes must be added
+  to `reservedSlugs`. A PATCH sets the slug and the other fields in one
+  transaction (`store.UpdateArtifact`).
 - Versions are re-uploadable; replacement is a content-dir pointer swap
   (`SwapVersionContent`) + RemoveAll of the old dir. Never write into a live
   content dir.
