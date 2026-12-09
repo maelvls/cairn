@@ -151,6 +151,9 @@ type Server struct {
 
 	tmpl     *template.Template
 	tmplOnce sync.Once
+
+	// oldCairnJS caches bundlesOldCairnJS by content dir (immutable).
+	oldCairnJS sync.Map
 }
 
 func New(cfg Config) (*Server, error) {

@@ -178,7 +178,12 @@ func (s *Server) setSlug(w http.ResponseWriter, artifactID string, slug *string)
 	if slug == nil {
 		return true
 	}
-	err := s.store.SetArtifactSlug(artifactID, *slug)
+	return s.slugResult(w, s.store.SetArtifactSlug(artifactID, *slug), *slug)
+}
+
+// slugResult reports err from a store call that set slug (nil: true, else
+// the error response is written and it returns false).
+func (s *Server) slugResult(w http.ResponseWriter, err error, slug string) bool {
 	var invalid store.ErrInvalidSlug
 	switch {
 	case err == nil:
@@ -186,7 +191,7 @@ func (s *Server) setSlug(w http.ResponseWriter, artifactID string, slug *string)
 	case errors.As(err, &invalid):
 		writeError(w, http.StatusBadRequest, invalid.Error())
 	case errors.Is(err, store.ErrSlugTaken):
-		writeError(w, http.StatusConflict, fmt.Sprintf("slug %q is already used by another artifact", *slug))
+		writeError(w, http.StatusConflict, fmt.Sprintf("slug %q is already used by another artifact", slug))
 	default:
 		s.writeStoreError(w, err, "artifact")
 	}
@@ -295,12 +300,12 @@ func (s *Server) handleUpdateArtifact(w http.ResponseWriter, r *http.Request) {
 	if req.Public != nil {
 		public = *req.Public
 	}
-	// The slug first: it is the part that can be refused.
-	if !s.setSlug(w, a.ID, req.Slug) {
-		return
+	// One transaction: a refused slug leaves the other fields unchanged.
+	slug := ""
+	if req.Slug != nil {
+		slug = *req.Slug
 	}
-	if err := s.store.UpdateArtifact(a.ID, req.Name, req.Description, public); err != nil {
-		s.writeStoreError(w, err, "artifact")
+	if !s.slugResult(w, s.store.UpdateArtifact(a.ID, req.Name, req.Description, public, req.Slug), slug) {
 		return
 	}
 	a, err := s.store.ArtifactByID(a.ID)

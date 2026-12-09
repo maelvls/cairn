@@ -238,7 +238,7 @@ func (s *Server) describeFromTitle(a *store.Artifact, contentDir string) {
 	if r := []rune(title); len(r) > 300 {
 		title = string(r[:300])
 	}
-	if err := s.store.UpdateArtifact(a.ID, a.Name, title, a.Public); err == nil {
+	if err := s.store.UpdateArtifact(a.ID, a.Name, title, a.Public, nil); err == nil {
 		a.Description = title
 	}
 }
