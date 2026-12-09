@@ -122,6 +122,7 @@ func TestInjectPageMeta(t *testing.T) {
 		"<!doctype html><header>no head</header>":             "<!doctype html>" + tag + "<header>no head</header>",
 		"<HTML><body>":  "<HTML>" + tag + "<body>",
 		"<h1>bare</h1>": tag + "<h1>bare</h1>",
+		"<html><script src=cairn.js></script><head>": "<html>" + tag + "<script src=cairn.js></script><head>",
 	} {
 		if got := string(injectPageMeta([]byte(in), "A", "V")); got != want {
 			t.Errorf("inject %q:\n got %q\nwant %q", in, got, want)

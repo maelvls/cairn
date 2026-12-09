@@ -102,7 +102,7 @@ func (s *Store) ArtifactBySlug(slug string) (*Artifact, error) {
 
 // ArtifactSlugs lists every slug of an artifact, oldest first.
 func (s *Store) ArtifactSlugs(artifactID string) ([]string, error) {
-	rows, err := s.db.Query(`SELECT slug FROM artifact_slugs WHERE artifact_id = ? ORDER BY created_at, slug`, artifactID)
+	rows, err := s.db.Query(`SELECT slug FROM artifact_slugs WHERE artifact_id = ? ORDER BY created_at, rowid`, artifactID)
 	if err != nil {
 		return nil, err
 	}

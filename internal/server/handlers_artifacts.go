@@ -35,16 +35,23 @@ func (s *Server) resolveArtifactRef(ref string) (*store.Artifact, error) {
 		return nil, err
 	}
 	// A slug, current or earlier: links shared before a rename keep working.
-	a, err = s.store.ArtifactBySlug(ref)
-	if err == nil {
-		return a, nil
-	}
-	if !errors.Is(err, store.ErrNotFound) {
+	bySlug, err := s.store.ArtifactBySlug(ref)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
 	matches, err := s.store.ArtifactsByResource(ref)
 	if err != nil {
 		return nil, err
+	}
+	if bySlug != nil {
+		// Any user can set a slug: one spelled like another artifact's
+		// resource value must not silently take that reference over.
+		for _, m := range matches {
+			if m.ID != bySlug.ID {
+				return nil, errAmbiguousResource{ref: ref, count: 2}
+			}
+		}
+		return bySlug, nil
 	}
 	switch len(matches) {
 	case 0:

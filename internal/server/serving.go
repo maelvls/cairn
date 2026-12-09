@@ -246,9 +246,13 @@ var pageTopTags = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)<!doctype[^>]*>`),
 }
 
+// firstScript finds the first script tag: the meta tags must come before it.
+var firstScript = regexp.MustCompile(`(?i)<script[\s>]`)
+
 // injectPageMeta puts <meta name="cairn:artifact"> and <meta
 // name="cairn:version"> at the top of an HTML page, ahead of any script:
-// right after <head>, else after <html>, else after the doctype, else first.
+// right after <head>, else after <html>, else after the doctype, else first,
+// and in any case before the first <script>.
 // The version is the one actually served, so cairn.js talks to the version
 // the page came from even if a push lands before it would have pinned one.
 func injectPageMeta(page []byte, artifactID, versionID string) []byte {
@@ -260,6 +264,11 @@ func injectPageMeta(page []byte, artifactID, versionID string) []byte {
 			at = loc[1]
 			break
 		}
+	}
+	// A script ahead of that point (e.g. before <head>) would run before
+	// the tags exist: put them in front of it instead.
+	if loc := firstScript.FindIndex(page); loc != nil && loc[0] < at {
+		at = loc[0]
 	}
 	out := make([]byte, 0, len(page)+len(tag))
 	out = append(out, page[:at]...)
@@ -466,13 +475,13 @@ func (s *Server) handleSlug(w http.ResponseWriter, r *http.Request) {
 	if !s.pageAuth(w, r, a) {
 		return
 	}
+	if a.Slug != slug {
+		http.Redirect(w, r, latestPageURL(a, rest, r.URL.RawQuery), http.StatusFound)
+		return
+	}
 	v, err := s.store.LatestVersion(a.ID)
 	if err != nil {
 		writeNoVersion(w, err)
-		return
-	}
-	if a.Slug != slug {
-		http.Redirect(w, r, latestPageURL(a, rest, r.URL.RawQuery), http.StatusFound)
 		return
 	}
 	if !hasSlash {
