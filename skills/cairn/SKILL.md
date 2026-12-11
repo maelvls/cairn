@@ -1,6 +1,6 @@
 ---
-name: cairn-watch
-description: Stay attached to a Cairn artifact (or to all of them at once) and react live to what people do on it in the browser — comments (answer, change the page and republish, resolve) and writes to its shared database (requests the page queues for Claude) — the way Claude Artifacts send comments to Claude. Use when asked to watch, follow, babysit or "react to" an artifact or all artifacts (invoked with no artifact, it watches every one), to "listen to my comments" or "wait for feedback" on one, to keep iterating on an artifact from the comments, or to make a page whose buttons or forms ask Claude to do something.
+name: cairn
+description: The proactive Cairn agent (session "💪 cairn agent", started as `/cairn` with no artifact, watches every artifact). Stays attached to a Cairn artifact (or to all of them at once) and reacts live to what people do on it in the browser: comments (answer, change the page and republish, resolve) and writes to its shared database (requests the page queues for Claude), the way Claude Artifacts send comments to Claude. Use when asked to watch, follow, babysit or "react to" an artifact or all artifacts (invoked with no artifact, it watches every one), to "listen to my comments" or "wait for feedback" on one, to keep iterating on an artifact from the comments, to make a page whose buttons or forms ask Claude to do something, or to "start the cairn agent".
 ---
 
 # Reacting live to a Cairn artifact
@@ -14,7 +14,7 @@ every watch after 30 minutes, so the session wakes up to re-arm it even
 when nothing happens. Load the `cairn-artifact` skill too: it has the
 publish, comments and database commands this one relies on.
 
-**No artifact given** (`/cairn-watch` alone, or "watch all my artifacts"):
+**No artifact given** (`/cairn` alone, or "watch all my artifacts"):
 watch every artifact with one waiter, `cairn watch --once` without an artifact.
 It prints one `watching …` line per artifact, picks up artifacts created
 while it runs (within 30 s), and puts the artifact on every event line (the
@@ -30,6 +30,20 @@ Do the steps below the same way, with these differences: catch up on every
 artifact (`cairn artifact list`, then `cairn comments list <id>` on each);
 learn what a page is for, and pull its source, only when something happens
 on it, not up front; and act on the artifact named in each line.
+
+## Session name
+
+`/cairn` with no artifact is a standing proactive agent named
+`💪 cairn agent`. Start it with
+`claude --bg --name "💪 cairn agent" "/cairn"` (no `/loop`: the background
+waiter wakes it). In a session started that way, and only there, if
+`~/.claude/bin/session-name` exists, run
+`~/.claude/bin/session-name "💪 cairn agent"` right after each re-arm
+(never before: the waiter comes first): a background session renames
+itself (`ok` or `renamed`); when it exits 1 (an interactive session), pass
+on the `/rename 💪 cairn agent` line it prints once, the first time, not on
+every re-arm. A session asked to watch in the middle of other work, or
+watching a single artifact, keeps its own name.
 
 ## Start
 

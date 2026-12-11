@@ -126,8 +126,9 @@ func skillInstall(args []string) error {
 	if len(names) == 0 {
 		names = skillNames()
 	}
-	for _, n := range names {
-		if err := checkSkill(n); err != nil {
+	for i, n := range names {
+		names[i] = currentSkillName(n)
+		if err := checkSkill(names[i]); err != nil {
 			return err
 		}
 	}
@@ -137,8 +138,53 @@ func skillInstall(args []string) error {
 			return err
 		}
 		fmt.Println(msg)
+		if msg := removeRenamedSkill(*dir, n); msg != "" {
+			fmt.Println(msg)
+		}
 	}
 	return nil
+}
+
+// renamedSkills maps a skill's old name to its current one, so installing the
+// current one removes the old copy instead of leaving two skills that do the
+// same thing.
+var renamedSkills = map[string]string{"cairn-watch": "cairn"}
+
+// currentSkillName maps an old skill name to its current one, so that
+// `cairn skill install cairn-watch` keeps working after the rename.
+func currentSkillName(name string) string {
+	if cur, ok := renamedSkills[name]; ok {
+		return cur
+	}
+	return name
+}
+
+// removeRenamedSkill removes dir/<old> for each old name of the skill name: a
+// copied directory, or a symlink whose checkout no longer has it. A symlink
+// that still resolves is left alone, like installSkill does.
+func removeRenamedSkill(dir, name string) string {
+	var msgs []string
+	for old, cur := range renamedSkills {
+		if cur != name {
+			continue
+		}
+		p := filepath.Join(dir, old)
+		fi, err := os.Lstat(p)
+		if err != nil {
+			continue
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			if _, err := os.Stat(p); err == nil {
+				continue
+			}
+		}
+		if err := os.RemoveAll(p); err != nil {
+			msgs = append(msgs, fmt.Sprintf("could not remove old skill %s: %v", p, err))
+			continue
+		}
+		msgs = append(msgs, fmt.Sprintf("removed old skill %s (now %s)", p, name))
+	}
+	return strings.Join(msgs, "\n")
 }
 
 // installSkill replaces dir/name with the embedded copy, so that files
@@ -208,6 +254,7 @@ func skillShow(args []string) error {
 	default:
 		return fmt.Errorf("usage: cairn skill show [name] [file]")
 	}
+	name = currentSkillName(name)
 	if err := checkSkill(name); err != nil {
 		return err
 	}

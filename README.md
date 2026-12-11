@@ -394,7 +394,7 @@ matches the binary (a skill installed as a symlink to a checkout is left
 alone). `cairn skill show` prints it without installing, `cairn skill list`
 lists the skills. Inside this repo it is picked up automatically.
 
-A second skill, [`skills/cairn-watch/`](skills/cairn-watch/SKILL.md), keeps
+A second skill, [`skills/cairn/`](skills/cairn/SKILL.md), keeps
 Claude attached to an artifact the way Claude Artifacts send comments to
 Claude: `cairn watch <artifact>` prints one line per comment written in the
 browser and per burst of database writes (the agent's own CLI replies are
