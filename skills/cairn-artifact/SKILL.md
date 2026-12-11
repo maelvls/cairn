@@ -167,7 +167,7 @@ It reconnects by itself (backoff up to 30 s); `--last-event-id <id>` (an
 event's or the `ready` frame's `cursor` in `--json`) resumes after a known event, first sending
 what happened since among the server's last 1000 events (none from before a
 server restart). To stay attached and react to comments and database
-writes as they happen, load the `cairn-watch` skill (`cairn watch <id> --once` as a
+writes as they happen, load the `cairn` skill (`cairn watch <id> --once` as a
 background command, re-armed after each event). Over MCP, the `/mcp` endpoint offers the same as events
 (`events/list`, `events/subscribe`, `comment.created`…).
 To start a thread about one element (e.g. to point a reviewer at what

@@ -137,8 +137,44 @@ func skillInstall(args []string) error {
 			return err
 		}
 		fmt.Println(msg)
+		if msg := removeRenamedSkill(*dir, n); msg != "" {
+			fmt.Println(msg)
+		}
 	}
 	return nil
+}
+
+// renamedSkills maps a skill's old name to its current one, so installing the
+// current one removes the old copy instead of leaving two skills that do the
+// same thing.
+var renamedSkills = map[string]string{"cairn-watch": "cairn"}
+
+// removeRenamedSkill removes dir/<old> for each old name of the skill name: a
+// copied directory, or a symlink whose checkout no longer has it. A symlink
+// that still resolves is left alone, like installSkill does.
+func removeRenamedSkill(dir, name string) string {
+	var msgs []string
+	for old, cur := range renamedSkills {
+		if cur != name {
+			continue
+		}
+		p := filepath.Join(dir, old)
+		fi, err := os.Lstat(p)
+		if err != nil {
+			continue
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			if _, err := os.Stat(p); err == nil {
+				continue
+			}
+		}
+		if err := os.RemoveAll(p); err != nil {
+			msgs = append(msgs, fmt.Sprintf("could not remove old skill %s: %v", p, err))
+			continue
+		}
+		msgs = append(msgs, fmt.Sprintf("removed old skill %s (now %s)", p, name))
+	}
+	return strings.Join(msgs, "\n")
 }
 
 // installSkill replaces dir/name with the embedded copy, so that files

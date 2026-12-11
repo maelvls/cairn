@@ -104,7 +104,7 @@ node internal/server/web/ui_diff_test.mjs   # ui.diffLines/ui.hunks (viewer sour
   cairn.js API change. Embedded in the binary (`skills/embed.go`) for
   `cairn skill install` (`cmd/cairn/skill.go`); `.claude/skills/cairn-artifact`
   is a symlink to it so it is picked up inside this repo.
-- `skills/cairn-watch/` — skill to react live to comments and database
+- `skills/cairn/` — skill to react live to comments and database
   writes, on top of `cairn watch` (`cmd/cairn/watch.go`, also `cairn pull`).
   Keep its line format in sync with the command.
 - `internal/server/presence.go` — agent presence shown in the viewer's

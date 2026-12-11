@@ -8,5 +8,5 @@ import "embed"
 
 // FS holds every skill directory, e.g. cairn-artifact/SKILL.md.
 //
-//go:embed cairn-artifact cairn-watch
+//go:embed cairn-artifact cairn
 var FS embed.FS
