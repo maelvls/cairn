@@ -1,6 +1,6 @@
 ---
 name: cairn
-description: The proactive Cairn agent (session "💪 cairn agent", started as `/cairn` with no artifact, watches every artifact). Stays attached to a Cairn artifact (or to all of them at once) and reacts live to what people do on it in the browser — comments (answer, change the page and republish, resolve) and writes to its shared database (requests the page queues for Claude) — the way Claude Artifacts send comments to Claude. Use when asked to watch, follow, babysit or "react to" an artifact or all artifacts (invoked with no artifact, it watches every one), to "listen to my comments" or "wait for feedback" on one, to keep iterating on an artifact from the comments, to make a page whose buttons or forms ask Claude to do something, or to "start the cairn agent".
+description: The proactive Cairn agent (session "💪 cairn agent", started as `/cairn` with no artifact, watches every artifact). Stays attached to a Cairn artifact (or to all of them at once) and reacts live to what people do on it in the browser: comments (answer, change the page and republish, resolve) and writes to its shared database (requests the page queues for Claude), the way Claude Artifacts send comments to Claude. Use when asked to watch, follow, babysit or "react to" an artifact or all artifacts (invoked with no artifact, it watches every one), to "listen to my comments" or "wait for feedback" on one, to keep iterating on an artifact from the comments, to make a page whose buttons or forms ask Claude to do something, or to "start the cairn agent".
 ---
 
 # Reacting live to a Cairn artifact
@@ -33,15 +33,17 @@ on it, not up front; and act on the artifact named in each line.
 
 ## Session name
 
-`/cairn` with no artifact is a standing proactive agent, like `/assistant`
-or `/author`, named `💪 cairn agent`. Start it with
+`/cairn` with no artifact is a standing proactive agent named
+`💪 cairn agent`. Start it with
 `claude --bg --name "💪 cairn agent" "/cairn"` (no `/loop`: the background
-waiter wakes it). If `~/.claude/bin/session-name` exists, run
-`~/.claude/bin/session-name "💪 cairn agent"` each time you re-arm the
-waiter: a background session renames itself (`ok` or `renamed`); when it
-exits 1, pass on the `/rename 💪 cairn agent` line it prints. Watching a
-single artifact keeps the session's own name, since that session is usually
-also doing the work on the page.
+waiter wakes it). In a session started that way, and only there, if
+`~/.claude/bin/session-name` exists, run
+`~/.claude/bin/session-name "💪 cairn agent"` right after each re-arm
+(never before: the waiter comes first): a background session renames
+itself (`ok` or `renamed`); when it exits 1 (an interactive session), pass
+on the `/rename 💪 cairn agent` line it prints once, the first time, not on
+every re-arm. A session asked to watch in the middle of other work, or
+watching a single artifact, keeps its own name.
 
 ## Start
 

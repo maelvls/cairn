@@ -126,8 +126,9 @@ func skillInstall(args []string) error {
 	if len(names) == 0 {
 		names = skillNames()
 	}
-	for _, n := range names {
-		if err := checkSkill(n); err != nil {
+	for i, n := range names {
+		names[i] = currentSkillName(n)
+		if err := checkSkill(names[i]); err != nil {
 			return err
 		}
 	}
@@ -148,6 +149,15 @@ func skillInstall(args []string) error {
 // current one removes the old copy instead of leaving two skills that do the
 // same thing.
 var renamedSkills = map[string]string{"cairn-watch": "cairn"}
+
+// currentSkillName maps an old skill name to its current one, so that
+// `cairn skill install cairn-watch` keeps working after the rename.
+func currentSkillName(name string) string {
+	if cur, ok := renamedSkills[name]; ok {
+		return cur
+	}
+	return name
+}
 
 // removeRenamedSkill removes dir/<old> for each old name of the skill name: a
 // copied directory, or a symlink whose checkout no longer has it. A symlink
@@ -244,6 +254,7 @@ func skillShow(args []string) error {
 	default:
 		return fmt.Errorf("usage: cairn skill show [name] [file]")
 	}
+	name = currentSkillName(name)
 	if err := checkSkill(name); err != nil {
 		return err
 	}
