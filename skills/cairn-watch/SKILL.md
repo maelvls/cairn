@@ -31,6 +31,17 @@ artifact (`cairn artifact list`, then `cairn comments list <id>` on each);
 learn what a page is for, and pull its source, only when something happens
 on it, not up front; and act on the artifact named in each line.
 
+## Session name
+
+When watching every artifact, this session is a standing agent named
+`💪 cairn agent` (start it with `claude --bg --name "💪 cairn agent" "/cairn-watch"`).
+If `~/.claude/bin/session-name` exists, run
+`~/.claude/bin/session-name "💪 cairn agent"` each time you re-arm the
+waiter: a background session renames itself (`ok` or `renamed`); when it
+exits 1, pass on the `/rename 💪 cairn agent` line it prints. Watching a
+single artifact keeps the session's own name, since that session is usually
+also doing the work on the page.
+
 ## Start
 
 1. **Find the artifact and its source.** Run `cairn watch <artifact>` once
