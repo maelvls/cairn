@@ -107,7 +107,7 @@ func apiClient() (*client.Client, error) {
 		token = cfg.Token
 	}
 	if host == "" {
-		return nil, errors.New("not logged in: run 'cairn login --host <url>' or set CAIRN_HOST and CAIRN_API_KEY")
+		return nil, errors.New("not logged in: run 'cairn login <server>' or set CAIRN_HOST and CAIRN_API_KEY")
 	}
 	// No token is fine: a server in local mode (serve --local-user) needs
 	// none, and any other answers 401 "authentication required".

@@ -307,11 +307,16 @@ func (s *Server) handleCLIAuthConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("cli sign-in", "email", u.Email, "code", port == 0)
 	if port == 0 {
+		code, err := s.cliCodes.issue(state, token)
+		if err != nil {
+			s.writeStoreError(w, err, "code")
+			return
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
 		if err := s.templates().ExecuteTemplate(w, "cli.html", map[string]any{
 			"Email": u.Email,
-			"Code":  token,
+			"Code":  code,
 		}); err != nil {
 			s.log.Error("render cli", "err", err)
 		}

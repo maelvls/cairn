@@ -47,8 +47,17 @@ func leadOrArg(lead string, fs *flag.FlagSet) string {
 }
 
 func runLogin(args []string) error {
+	// The server may come first, as in 'cairn login cairn.example.com --code'.
+	var lead string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		lead, args = args[0], args[1:]
+	}
 	fs := flag.NewFlagSet("login", flag.ExitOnError)
-	host := fs.String("host", envOr("CAIRN_HOST", loadConfig().Host), "server URL, e.g. http://localhost:8787")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: cairn login [server] [flags]\n\nThe server is remembered: next time, plain 'cairn login' is enough.")
+		fs.PrintDefaults()
+	}
+	host := fs.String("host", envOr("CAIRN_HOST", loadConfig().Host), "server URL, e.g. cairn.example.com (also the first argument; remembered after login)")
 	email := fs.String("email", "", "account email: sign in from the terminal instead of the browser")
 	password := fs.String("password", "", "password (with --email; prompted when omitted)")
 	confirmFlag := fs.String("confirm", "", "password confirmation (first login only, for non-interactive use)")
@@ -56,9 +65,21 @@ func runLogin(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *host == "" {
-		return fmt.Errorf("--host is required (e.g. cairn login --host http://localhost:8787)")
+	if a := leadOrArg(lead, fs); a != "" {
+		*host = a
 	}
+	if *host == "" {
+		fmt.Print("Cairn server (e.g. cairn.example.com): ")
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		*host = strings.TrimSpace(line)
+		if *host == "" {
+			if err == nil {
+				err = errors.New("no server given")
+			}
+			return fmt.Errorf("%w: run 'cairn login <server>'", err)
+		}
+	}
+	*host = normalizeHost(*host)
 	// Sign in through the browser (password, Google or local mode alike)
 	// unless credentials are given for non-interactive use; Google servers
 	// have no password sign-in, so always the browser. Servers older than
@@ -171,6 +192,23 @@ func browserLogin(host string) error {
 	return nil
 }
 
+// normalizeHost adds the scheme people leave out: https, except for
+// localhost and loopback addresses.
+func normalizeHost(h string) string {
+	h = strings.TrimSuffix(strings.TrimSpace(h), "/")
+	if strings.Contains(h, "://") {
+		return h
+	}
+	name := h
+	if i := strings.LastIndex(name, ":"); i > 0 && !strings.Contains(name[i:], "]") {
+		name = name[:i]
+	}
+	if name == "localhost" || strings.HasPrefix(name, "127.") || name == "[::1]" {
+		return "http://" + h
+	}
+	return "https://" + h
+}
+
 // remoteTerminal guesses that a browser opened from here could not reach
 // this machine's 127.0.0.1: an SSH session, or Linux with no display (a
 // terminal app on a phone talking to a server).
@@ -182,40 +220,45 @@ func remoteTerminal() bool {
 }
 
 // codeLogin signs in without a loopback listener: the server's /auth/cli
-// page, opened on any device, shows a code (a session token) that the user
-// pastes here.
+// page, opened on any device, shows a short code to type here, which only
+// this state can redeem.
 func codeLogin(host string) error {
 	b := make([]byte, 24)
 	if _, err := rand.Read(b); err != nil {
 		return err
 	}
+	state := hex.EncodeToString(b)
 	c := client.New(host, "")
-	loginURL := fmt.Sprintf("%s/auth/cli?state=%s", c.Host, hex.EncodeToString(b))
-	fmt.Printf("Open this URL in a browser, on any device:\n\n  %s\n\nthen paste the code it shows.\n", loginURL)
+	loginURL := fmt.Sprintf("%s/auth/cli?state=%s", c.Host, state)
+	fmt.Printf("To sign in, open this link on any device (your phone works):\n\n  %s\n\nThen tap \"Authorize the CLI\" and enter the code it shows.\n\n", loginURL)
 	reader := bufio.NewReader(os.Stdin)
 	for {
-		fmt.Print("code: ")
+		fmt.Print("Code: ")
 		line, err := reader.ReadString('\n')
 		code := strings.TrimSpace(line)
 		if code == "" {
 			if err != nil {
-				return fmt.Errorf("no code read from stdin: %w", err)
+				return errors.New("no code entered (stdin closed); run 'cairn login' again, or set CAIRN_API_KEY")
 			}
 			continue
 		}
-		c.Token = code
-		me, merr := c.Me()
-		if merr != nil {
+		token, rerr := c.CLICode(state, code)
+		if rerr != nil {
 			if err != nil {
-				return fmt.Errorf("that code does not sign in: %w", merr)
+				return fmt.Errorf("that code didn't work: %w", rerr)
 			}
-			fmt.Fprintln(os.Stderr, "that code does not sign in:", merr)
+			fmt.Fprintln(os.Stderr, "That code didn't work (wrong, already used, or older than 10 minutes). Try again, or reload the page for a new one.")
 			continue
 		}
-		if err := saveLogin(c.Host, code); err != nil {
+		c.Token = token
+		me, err := c.Me()
+		if err != nil {
 			return err
 		}
-		fmt.Printf("logged in to %s as %s\n", c.Host, me.Email)
+		if err := saveLogin(c.Host, token); err != nil {
+			return err
+		}
+		fmt.Printf("Logged in to %s as %s\n", c.Host, me.Email)
 		return nil
 	}
 }

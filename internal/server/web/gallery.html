@@ -433,7 +433,7 @@
       h('p', 'Artifacts are web pages with their own shared database and file storage. Publish one any of these ways:'),
       h('ol',
         h('li', 'Drop an .html page or a .zip anywhere on this page, or use “New artifact”.'),
-        h('li', 'From a terminal or an agent, with the cairn CLI:', h('code', `cairn login --host ${location.origin}\ncairn push ./my-page`)),
+        h('li', 'From a terminal or an agent, with the cairn CLI:', h('code', `cairn login ${location.origin}\ncairn push ./my-page`)),
         h('li', 'From Claude, ChatGPT or Grok: add this MCP connector and ask it to publish.', h('code', mcp))));
   }
 

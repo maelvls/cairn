@@ -81,7 +81,7 @@ on the spot. (Automation can still pre-set the admin password with
 ### Push your first artifact
 
 ```sh
-./cairn login --host http://localhost:8787   # signs in through the browser
+./cairn login localhost:8787   # signs in through the browser; the server is remembered
 ./cairn push examples/guestbook --artifact guestbook --create --public \
     --name v1 --changelog "first version"
 ./cairn open guestbook            # prints the URL
@@ -596,12 +596,16 @@ curl -s https://cairn.example.com/mcp -H "Authorization: Bearer $CAIRN_API_KEY" 
   only accounts an admin created can sign in, matched on the verified Google
   email (the bootstrap admin's email must be a Google account). API keys keep
   working.
-- **CLI sign-in** — `cairn login --host <url>` opens the browser: after
+- **CLI sign-in** — `cairn login <server>` (`--host` works too; the scheme
+  defaults to https, http for localhost; the server is remembered, so later
+  a plain `cairn login` is enough, and with none at all it asks) opens the browser: after
   sign-in (password, Google, or none in local mode), `/auth/cli` asks to
   confirm, then hands a token to the CLI waiting on `127.0.0.1`. Over SSH,
   or on Linux with no display (e.g. a terminal app on a phone), or with
   `--code`, nothing listens there: the page shows a code to paste into the
-  terminal instead (`--code=false` forces the browser hand-off). For
+  terminal instead: a short code (`ABCD-2345`, 10 minutes, single use, only
+  redeemable with the state of that `cairn login`, via
+  `POST /api/auth/cli/code`). `--code=false` forces the browser hand-off. For
   non-interactive use, `--email` (and `--password`) sign in from the
   terminal instead (password accounts only).
 - **Comment notifications** — each user sets their own [ntfy](https://ntfy.sh)

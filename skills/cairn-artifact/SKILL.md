@@ -24,9 +24,11 @@ cairn whoami --json
 - If the binary is missing, build it from this repo: `go build ./cmd/cairn`.
 - If not authenticated, either environment variables are set
   (`CAIRN_HOST` + `CAIRN_API_KEY`) or a stored login exists
-  (`cairn login --host <url>` opens the browser, where the user signs in
-  and confirms; it needs the user at the browser. Without a browser:
-  `cairn login --host <url> --email <email> --password <password>`).
+  (`cairn login <server>` opens the browser, where the user signs in
+  and confirms; it needs the user at the browser. Over SSH or with no
+  display it prints a link to open on any device and asks for the short
+  code the page shows. Password servers without a browser:
+  `cairn login <server> --email <email> --password <password>`).
   Ask the user for a host and credentials if neither works — do not guess.
 
 ## Workflow

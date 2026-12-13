@@ -126,12 +126,12 @@
   }
   .who{text-align:center; font-family:var(--mono); font-size:13px; color:var(--muted); margin-bottom:.4rem; overflow-wrap:anywhere}
   .note{text-align:center; font-size:13.5px; color:var(--muted); line-height:1.5}
-  textarea.code{
-    width:100%; margin-top:1.2rem; padding:8px 12px; resize:none;
-    font-family:var(--mono); font-size:12px; line-height:1.4;
-    background:var(--bg); color:var(--text);
-    border:1px solid var(--line); border-radius:7px; outline:none;
-    overflow-wrap:anywhere; word-break:break-all;
+  .code{
+    margin-top:1.4rem; padding:.8rem; text-align:center;
+    font-family:var(--mono); font-size:30px; letter-spacing:.12em;
+    background:var(--bg); color:var(--accent);
+    border:1px solid var(--accent-dim); border-radius:7px;
+    user-select:all; -webkit-user-select:all;
   }
   a.cancel{display:block; text-align:center; margin-top:1rem; font-family:var(--mono); font-size:12px; color:var(--faint)}
 </style>
@@ -150,15 +150,14 @@
     <p class="sub">command-line sign-in</p>
     <p class="who">{{.Email}}</p>
     {{if .Code}}
-    <p class="note">Copy this code and paste it into the terminal where <code>cairn login</code> waits.
-    It signs in as this account: don't share it.</p>
-    <textarea class="code" id="code" rows="6" readonly onfocus="this.select()">{{.Code}}</textarea>
-    <button type="button" id="copy">Copy the code</button>
+    <p class="note">Type or paste this code in the terminal where <code>cairn login</code> is waiting.</p>
+    <div class="code" id="code">{{.Code}}</div>
+    <button type="button" id="copy">Copy</button>
+    <p class="note" style="margin-top:1rem;font-size:12.5px">Valid 10 minutes, once. Only for this <code>cairn login</code>: it's useless to anyone else.</p>
     <script>
       document.getElementById('copy').addEventListener('click', async (e) => {
-        const t = document.getElementById('code');
-        try { await navigator.clipboard.writeText(t.value); } catch { t.select(); document.execCommand('copy'); }
-        e.target.textContent = 'Copied';
+        try { await navigator.clipboard.writeText(document.getElementById('code').textContent); e.target.textContent = 'Copied ✓'; }
+        catch { e.target.textContent = 'Select the code above to copy it'; }
       });
     </script>
     {{else}}
