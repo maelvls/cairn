@@ -147,6 +147,15 @@ func (c *Client) AuthConfig() (*AuthConfig, error) {
 	return &out, c.doJSON("GET", "/api/auth/config", nil, &out)
 }
 
+// CLICode trades a code shown by the server's /auth/cli page for a token.
+func (c *Client) CLICode(state, code string) (string, error) {
+	var out struct {
+		Token string `json:"token"`
+	}
+	err := c.doJSON("POST", "/api/auth/cli/code", map[string]string{"state": state, "code": code}, &out)
+	return out.Token, err
+}
+
 func (c *Client) Me() (*store.User, error) {
 	var u store.User
 	return &u, c.doJSON("GET", "/api/me", nil, &u)

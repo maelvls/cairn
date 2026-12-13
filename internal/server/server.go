@@ -123,6 +123,8 @@ type Server struct {
 	mux    *http.ServeMux
 	secure bool // serve behind https (from BaseURL)
 
+	cliCodes cliCodes // CLI sign-in codes (cli_codes.go)
+
 	// Google endpoints and HTTP client, overridable by tests.
 	googleAuthURL  string
 	googleTokenURL string

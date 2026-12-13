@@ -126,6 +126,13 @@
   }
   .who{text-align:center; font-family:var(--mono); font-size:13px; color:var(--muted); margin-bottom:.4rem; overflow-wrap:anywhere}
   .note{text-align:center; font-size:13.5px; color:var(--muted); line-height:1.5}
+  .code{
+    display:block; margin-top:1.4rem; padding:.8rem; text-align:center;
+    font-family:var(--mono); font-size:30px; letter-spacing:.12em;
+    background:var(--bg); color:var(--accent);
+    border:1px solid var(--accent-dim); border-radius:7px;
+    user-select:all; -webkit-user-select:all;
+  }
   a.cancel{display:block; text-align:center; margin-top:1rem; font-family:var(--mono); font-size:12px; color:var(--faint)}
 </style>
 </head>
@@ -142,14 +149,27 @@
     <h1>cairn</h1>
     <p class="sub">command-line sign-in</p>
     <p class="who">{{.Email}}</p>
-    <p class="note">The <code>cairn</code> CLI running on this computer asks to act as this account.
+    {{if .Code}}
+    <p class="note">Type or paste this code in the terminal where <code>cairn login</code> is waiting.</p>
+    <output class="code" id="code" aria-label="Sign-in code">{{.Code}}</output>
+    <button type="button" id="copy">Copy</button>
+    <p class="note" style="margin-top:1rem;font-size:12.5px">Valid 10 minutes, once. Only for this <code>cairn login</code>: it's useless to anyone else.</p>
+    <script>
+      document.getElementById('copy').addEventListener('click', async (e) => {
+        try { await navigator.clipboard.writeText(document.getElementById('code').textContent); e.target.textContent = 'Copied ✓'; }
+        catch { e.target.textContent = 'Select the code above to copy it'; }
+      });
+    </script>
+    {{else}}
+    <p class="note">The <code>cairn</code> CLI {{if .Port}}running on this computer{{else}}waiting in a terminal{{end}} asks to act as this account.
     Only continue if you just ran <code>cairn login</code>.</p>
     <form method="post" action="/auth/cli">
-      <input type="hidden" name="port" value="{{.Port}}">
+      {{if .Port}}<input type="hidden" name="port" value="{{.Port}}">{{end}}
       <input type="hidden" name="state" value="{{.State}}">
       <button type="submit" autofocus>Authorize the CLI</button>
     </form>
     <a class="cancel" href="/">cancel</a>
+    {{end}}
   </main>
   </div>
 </body>

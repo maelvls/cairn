@@ -10,6 +10,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -277,6 +278,29 @@ func TestCLISignIn(t *testing.T) {
 	}
 	api := &testClient{t: t, base: ts.URL, token: loc.Query().Get("token")}
 	api.mustDo("GET", "/api/me", nil, nil, http.StatusOK)
+
+	// No port (CLI on another machine): the page shows the token as a code.
+	if resp := browserGet(t, c, ts.URL+"/auth/cli?state="+state); resp.StatusCode != http.StatusOK {
+		t.Fatalf("code confirmation page: status %d", resp.StatusCode)
+	}
+	resp, err = c.PostForm(ts.URL+"/auth/cli", url.Values{"state": {state}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	m := regexp.MustCompile(`<output class="code" id="code" aria-label="Sign-in code">([2-9A-Z]{4}-[2-9A-Z]{4})</output>`).FindSubmatch(body)
+	if resp.StatusCode != http.StatusOK || m == nil {
+		t.Fatalf("code confirm: status %d, no code in page", resp.StatusCode)
+	}
+	code := string(m[1])
+	anon := &testClient{t: t, base: ts.URL}
+	// The code only works with its state, typed loosely, and only once.
+	anon.mustDo("POST", "/api/auth/cli/code", map[string]string{"state": "ffffffffffffffffffff", "code": code}, nil, http.StatusUnauthorized)
+	var out struct{ Token string }
+	anon.mustDo("POST", "/api/auth/cli/code", map[string]string{"state": state, "code": strings.ToLower(strings.Replace(code, "-", " ", 1))}, &out, http.StatusOK)
+	(&testClient{t: t, base: ts.URL, token: out.Token}).mustDo("GET", "/api/me", nil, nil, http.StatusOK)
+	anon.mustDo("POST", "/api/auth/cli/code", map[string]string{"state": state, "code": code}, nil, http.StatusUnauthorized)
 
 	// Without a session, the confirmation issues nothing.
 	resp, err = http.PostForm(ts.URL+"/auth/cli", url.Values{"port": {"5555"}, "state": {state}})
