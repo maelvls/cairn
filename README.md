@@ -598,7 +598,10 @@ curl -s https://cairn.example.com/mcp -H "Authorization: Bearer $CAIRN_API_KEY" 
   working.
 - **CLI sign-in** — `cairn login --host <url>` opens the browser: after
   sign-in (password, Google, or none in local mode), `/auth/cli` asks to
-  confirm, then hands a token to the CLI waiting on `127.0.0.1`. For
+  confirm, then hands a token to the CLI waiting on `127.0.0.1`. Over SSH,
+  or on Linux with no display (e.g. a terminal app on a phone), or with
+  `--code`, nothing listens there: the page shows a code to paste into the
+  terminal instead (`--code=false` forces the browser hand-off). For
   non-interactive use, `--email` (and `--password`) sign in from the
   terminal instead (password accounts only).
 - **Comment notifications** — each user sets their own [ntfy](https://ntfy.sh)

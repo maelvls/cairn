@@ -242,9 +242,18 @@ func (s *Server) handleAuthConfig(w http.ResponseWriter, r *http.Request) {
 // cliLoopback validates the port and state the CLI passes when it waits for
 // a token on 127.0.0.1.
 func cliLoopback(q url.Values) (port int, state string, ok bool) {
-	port, err := strconv.Atoi(q.Get("port"))
 	state = q.Get("state")
-	if err != nil || port < 1024 || port > 65535 || len(state) < 16 || len(state) > 128 {
+	if len(state) < 16 || len(state) > 128 {
+		return 0, "", false
+	}
+	// No port: the CLI runs on another machine (over SSH, or a terminal app
+	// on a phone), so nothing listens on this browser's 127.0.0.1 and the
+	// page shows a code to paste instead.
+	if q.Get("port") == "" {
+		return 0, state, true
+	}
+	port, err := strconv.Atoi(q.Get("port"))
+	if err != nil || port < 1024 || port > 65535 {
 		return 0, "", false
 	}
 	return port, state, true
@@ -296,7 +305,18 @@ func (s *Server) handleCLIAuthConfirm(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err, "token")
 		return
 	}
-	s.log.Info("cli sign-in", "email", u.Email)
+	s.log.Info("cli sign-in", "email", u.Email, "code", port == 0)
+	if port == 0 {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		if err := s.templates().ExecuteTemplate(w, "cli.html", map[string]any{
+			"Email": u.Email,
+			"Code":  token,
+		}); err != nil {
+			s.log.Error("render cli", "err", err)
+		}
+		return
+	}
 	q := url.Values{"state": {state}, "token": {token}}
 	http.Redirect(w, r, fmt.Sprintf("http://127.0.0.1:%d/callback?%s", port, q.Encode()), http.StatusFound)
 }

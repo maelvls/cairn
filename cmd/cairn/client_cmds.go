@@ -52,6 +52,7 @@ func runLogin(args []string) error {
 	email := fs.String("email", "", "account email: sign in from the terminal instead of the browser")
 	password := fs.String("password", "", "password (with --email; prompted when omitted)")
 	confirmFlag := fs.String("confirm", "", "password confirmation (first login only, for non-interactive use)")
+	codeFlag := fs.Bool("code", remoteTerminal(), "sign in with a code pasted from the browser (default when no browser can reach this machine, e.g. over SSH)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -66,6 +67,9 @@ func runLogin(args []string) error {
 		if ac.Google || (*email == "" && *password == "" && *confirmFlag == "") {
 			if *email != "" || *password != "" {
 				fmt.Fprintln(os.Stderr, "this server uses Google sign-in: ignoring --email/--password")
+			}
+			if *codeFlag {
+				return codeLogin(*host)
 			}
 			return browserLogin(*host)
 		}
@@ -165,6 +169,55 @@ func browserLogin(host string) error {
 	}
 	fmt.Printf("logged in to %s as %s\n", c.Host, me.Email)
 	return nil
+}
+
+// remoteTerminal guesses that a browser opened from here could not reach
+// this machine's 127.0.0.1: an SSH session, or Linux with no display (a
+// terminal app on a phone talking to a server).
+func remoteTerminal() bool {
+	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" {
+		return true
+	}
+	return runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
+}
+
+// codeLogin signs in without a loopback listener: the server's /auth/cli
+// page, opened on any device, shows a code (a session token) that the user
+// pastes here.
+func codeLogin(host string) error {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return err
+	}
+	c := client.New(host, "")
+	loginURL := fmt.Sprintf("%s/auth/cli?state=%s", c.Host, hex.EncodeToString(b))
+	fmt.Printf("Open this URL in a browser, on any device:\n\n  %s\n\nthen paste the code it shows.\n", loginURL)
+	reader := bufio.NewReader(os.Stdin)
+	for {
+		fmt.Print("code: ")
+		line, err := reader.ReadString('\n')
+		code := strings.TrimSpace(line)
+		if code == "" {
+			if err != nil {
+				return fmt.Errorf("no code read from stdin: %w", err)
+			}
+			continue
+		}
+		c.Token = code
+		me, merr := c.Me()
+		if merr != nil {
+			if err != nil {
+				return fmt.Errorf("that code does not sign in: %w", merr)
+			}
+			fmt.Fprintln(os.Stderr, "that code does not sign in:", merr)
+			continue
+		}
+		if err := saveLogin(c.Host, code); err != nil {
+			return err
+		}
+		fmt.Printf("logged in to %s as %s\n", c.Host, me.Email)
+		return nil
+	}
 }
 
 func openBrowser(u string) {

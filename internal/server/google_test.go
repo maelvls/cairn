@@ -10,6 +10,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -277,6 +278,22 @@ func TestCLISignIn(t *testing.T) {
 	}
 	api := &testClient{t: t, base: ts.URL, token: loc.Query().Get("token")}
 	api.mustDo("GET", "/api/me", nil, nil, http.StatusOK)
+
+	// No port (CLI on another machine): the page shows the token as a code.
+	if resp := browserGet(t, c, ts.URL+"/auth/cli?state="+state); resp.StatusCode != http.StatusOK {
+		t.Fatalf("code confirmation page: status %d", resp.StatusCode)
+	}
+	resp, err = c.PostForm(ts.URL+"/auth/cli", url.Values{"state": {state}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	m := regexp.MustCompile(`<textarea class="code"[^>]*>([^<]+)</textarea>`).FindSubmatch(body)
+	if resp.StatusCode != http.StatusOK || m == nil {
+		t.Fatalf("code confirm: status %d, no code in page", resp.StatusCode)
+	}
+	(&testClient{t: t, base: ts.URL, token: string(m[1])}).mustDo("GET", "/api/me", nil, nil, http.StatusOK)
 
 	// Without a session, the confirmation issues nothing.
 	resp, err = http.PostForm(ts.URL+"/auth/cli", url.Values{"port": {"5555"}, "state": {state}})
