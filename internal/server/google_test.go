@@ -289,7 +289,7 @@ func TestCLISignIn(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	m := regexp.MustCompile(`<div class="code" id="code">([2-9A-Z]{4}-[2-9A-Z]{4})</div>`).FindSubmatch(body)
+	m := regexp.MustCompile(`<output class="code" id="code" aria-label="Sign-in code">([2-9A-Z]{4}-[2-9A-Z]{4})</output>`).FindSubmatch(body)
 	if resp.StatusCode != http.StatusOK || m == nil {
 		t.Fatalf("code confirm: status %d, no code in page", resp.StatusCode)
 	}
