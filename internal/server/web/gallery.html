@@ -440,7 +440,10 @@
   // --------------------------------------------------------- thumbnails
   // Captured images when the viewer uploaded one (card() above), else live
   // previews: the latest version, scaled down, loaded when scrolled into
-  // view. Sandboxed so previews can't open dialogs or navigate.
+  // view. Sandboxed so previews can't open dialogs or navigate, and denied
+  // the camera, microphone and location: a preview is same-origin, so it
+  // would otherwise inherit them, and a page that asks on load (a
+  // teleprompter, say) made the browser prompt each time the gallery opened.
   let thumbScale = 0.21;
   const sizer = new ResizeObserver(entries => {
     const w = entries[0].contentRect.width;
@@ -451,7 +454,8 @@
       if (!e.isIntersecting) continue;
       const t = e.target;
       lazy.unobserve(t);
-      const f = h('iframe', {src: t.dataset.src, tabindex: '-1', 'aria-hidden': 'true', loading: 'lazy',
+      const f = h('iframe', {allow: "camera 'none'; microphone 'none'; geolocation 'none'; display-capture 'none'",
+        src: t.dataset.src, tabindex: '-1', 'aria-hidden': 'true', loading: 'lazy',
         sandbox: 'allow-scripts allow-same-origin', title: ''});
       f.addEventListener('load', () => f.classList.add('loaded'));
       t.append(f);
