@@ -314,7 +314,7 @@
       <iframe id="frame" src="/artifacts/{{.Artifact.ID}}/{{.Version.ID}}/" title="{{.Artifact.Name}}"
         allow="clipboard-write; fullscreen; camera; microphone; geolocation"></iframe>
       <div class="veil"><div class="spinner"></div></div>
-      <div class="pickhint" role="status"><span>Click an element to talk about it</span><kbd>Esc</kbd>
+      <div class="pickhint" role="status"><span>Click an element or select text to talk about it</span><kbd>Esc</kbd>
         <button class="btn small" id="pickCancel" type="button">Cancel</button></div>
     </div>
     <aside id="panel" hidden aria-label="Artifact panel">
@@ -1187,7 +1187,7 @@
   }
 
   function newPlaceholder(anchor) {
-    if (anchor) return 'Say something about this element…';
+    if (anchor) return 'Say something about this…';
     return S.presence.state !== 'offline' ? `Message ${agentName()} about this page…` : 'Start a conversation about this page…';
   }
   // composer starts a conversation, about the page or about the element
@@ -1203,7 +1203,7 @@
       }}, icon('x')));
     return h('div.newchat', chip, box,
       h('div.row',
-        h('button.btn.ghost.small.pickbtn', {id: 'pickBtn', title: 'Click an element of the page to talk about it (Esc cancels)', 'aria-pressed': String(!!picking),
+        h('button.btn.ghost.small.pickbtn', {id: 'pickBtn', title: 'Click an element of the page, or select text in it, to talk about it (Esc cancels)', 'aria-pressed': String(!!picking),
           onclick: () => picking ? cancelPick() : startPick()}, icon('target'), 'Point at an element', h('kbd', 'E')),
         h('span.spacer'), agentLine()));
   }
@@ -1234,12 +1234,15 @@
   }
 
   // -------------------------------------------------- anchored comments
-  // A thread can be about one element of the page. Pick mode outlines what
-  // the pointer is over inside the (same-origin) frame; a click records a
-  // CSS path, the element's text and the page. Clicking the quote of a
-  // thread finds the element again (by selector, else by its text) and
-  // flashes it. Whatever is injected into the artifact's document (a style
-  // element, data-cairn-* attributes, capture listeners) is removed after.
+  // A thread can be about one element of the page, or about some text
+  // in it. Pick mode outlines what the pointer is over inside the
+  // (same-origin) frame; a click records a CSS path, the element's text and
+  // the page. Dragging selects text instead: the quote is that text, the CSS
+  // path the closest element around it. Clicking the quote of a thread finds
+  // the element again (by selector, else by its text) and flashes it, or
+  // highlights the text when the quote is only a part of it. Whatever is
+  // injected into the artifact's document (a style element, data-cairn-*
+  // attributes, capture listeners, the selection) is removed after.
   // The server's limits, counted its way: code points, UTF-8 bytes.
   const QUOTE_MAX = 300, SELECTOR_MAX_BYTES = 2000;
   const utf8Len = s => new TextEncoder().encode(s).length;
@@ -1272,20 +1275,83 @@
     }
     return parts.join(' > ');
   }
+  // The text of a page, read node by node: script and style are not text, and
+  // <br> separates words. Quotes are compared without whitespace, which moves
+  // with the markup.
+  const bare = s => s.replace(/\s+/g, '');
+  function textNodes(root) {
+    const w = root.ownerDocument.createTreeWalker(root, 5 /* elements, text */, n => {
+      if (n.nodeType === 3) return 1; // accept
+      if (/^(script|style|template|noscript)$/.test(n.localName)) return 2; // reject the subtree
+      return n.localName === 'br' ? 1 : 3; // skip, but visit the children
+    });
+    const nodes = [];
+    while (w.nextNode()) nodes.push(w.currentNode);
+    return nodes;
+  }
+  const bareText = el => bare(textNodes(el).map(n => n.data || '').join('')) || bare(textOf(el));
+  // passage reads the text a range covers: {quote, range}, the range shrunk to
+  // the text itself, or null without any. Blocks and table cells are separated
+  // by a space, as they look on the page.
+  function passage(range) {
+    const win = range.startContainer.ownerDocument.defaultView;
+    const blockOf = n => {
+      let e = n.parentElement;
+      while (e && e.parentElement && /^(inline|contents)$/.test(win.getComputedStyle(e).display)) e = e.parentElement;
+      return e;
+    };
+    const common = range.commonAncestorContainer;
+    let text = '', block = null, first = null, last = null;
+    for (const n of common.nodeType === 3 ? [common] : textNodes(common)) {
+      if (!range.intersectsNode(n)) continue;
+      if (n.nodeType !== 3) { text += ' '; continue; }
+      const from = n === range.startContainer ? range.startOffset : 0;
+      const s = n.data.slice(from, n === range.endContainer ? range.endOffset : undefined);
+      if (!s.trim()) { text += s; continue; }
+      const b = blockOf(n);
+      if (block && b !== block) text += ' ';
+      block = b;
+      text += s;
+      first = first || {n, at: from + s.length - s.trimStart().length};
+      last = {n, at: from + s.trimEnd().length};
+    }
+    if (!first) return null;
+    const tight = range.cloneRange();
+    tight.setStart(first.n, first.at);
+    tight.setEnd(last.n, last.at);
+    return {quote: clip(squash(text)), range: tight};
+  }
+  // locate is the range of the quote in an element, null when it is not there.
+  function locate(el, quote) {
+    const q = bare(quote), nodes = textNodes(el).filter(n => n.nodeType === 3);
+    const at = q ? bare(nodes.map(n => n.data).join('')).indexOf(q) : -1;
+    if (at < 0) return null;
+    const range = el.ownerDocument.createRange();
+    let seen = 0;
+    for (const n of nodes) {
+      for (let i = 0; i < n.data.length; i++) {
+        if (/\s/.test(n.data[i])) continue;
+        if (seen === at) range.setStart(n, i);
+        if (++seen === at + q.length) { range.setEnd(n, i + 1); return range; }
+      }
+    }
+    return null;
+  }
   function findAnchored(doc, an) {
     let el = null;
     if (an.selector) try { el = doc.querySelector(an.selector); } catch {}
-    if (!an.quote || (el && textOf(el).startsWith(an.quote))) return el;
+    const q = bare(an.quote || '');
+    if (!q || (el && bareText(el).includes(q))) return el;
     // The page changed under the selector: the smallest (then deepest)
-    // element whose text starts with the quote. Only subtrees whose text
-    // contains the quote can hold it, so the walk descends into those only.
+    // element whose text has the quote. Only subtrees whose text contains the
+    // quote can hold it, so the walk descends into those only.
     let best = null, len = Infinity;
     const walk = e => {
       for (const child of e.children) {
         if (/^(script|style|template|noscript)$/.test(child.localName)) continue;
-        const t = textOf(child);
-        if (!t.includes(an.quote)) continue;
-        if (t.length <= len && t.startsWith(an.quote)) { best = child; len = t.length; }
+        const t = bareText(child);
+        if (!t.includes(q)) continue;
+        if (t.length <= len) { best = child; len = t.length; }
         walk(child);
       }
     };
@@ -1300,7 +1366,8 @@
     const win = doc.defaultView;
     const style = doc.createElement('style');
     style.textContent = '[data-cairn-pick]{outline:2px solid #C6F135!important; outline-offset:2px!important; box-shadow:0 0 0 2px #0B0E13!important}' +
-      'html[data-cairn-picking], html[data-cairn-picking] *{cursor:crosshair!important}';
+      'html[data-cairn-picking], html[data-cairn-picking] *{cursor:crosshair!important; -webkit-user-select:text!important; user-select:text!important}' +
+      'html[data-cairn-picking] ::selection{background:#C6F135!important; color:#0B0E13!important}';
     (doc.head || doc.documentElement).append(style);
     doc.documentElement.setAttribute('data-cairn-picking', '');
     let hover = null;
@@ -1312,13 +1379,50 @@
     const target = e => e.target && e.target.nodeType === 1 ? (e.target === doc.documentElement ? doc.body : e.target) : null;
     // The artifact sees none of the pointer events of pick mode.
     const block = e => { e.preventDefault(); e.stopImmediatePropagation(); };
+    // Dragging selects text. The selection is made here rather than by the
+    // browser, which would drag links and images instead. Touch only taps.
+    let drag = null; // {x, y, caret, on}
+    const caretAt = e => {
+      if (doc.caretPositionFromPoint) {
+        const p = doc.caretPositionFromPoint(e.clientX, e.clientY);
+        return p && p.offsetNode && {node: p.offsetNode, offset: p.offset};
+      }
+      const r = doc.caretRangeFromPoint?.(e.clientX, e.clientY);
+      return r && {node: r.startContainer, offset: r.startOffset};
+    };
     const handlers = {
-      mouseover: e => mark(target(e)),
+      pointerdown: e => {
+        block(e);
+        drag = e.button === 0 && e.pointerType !== 'touch' ? {x: e.clientX, y: e.clientY, caret: caretAt(e), on: false} : null;
+      },
+      pointermove: e => {
+        if (!drag) return;
+        block(e);
+        if (!(e.buttons & 1)) { drag = null; return; } // released where we could not see it
+        if (!drag.caret || (!drag.on && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5)) return;
+        drag.on = true;
+        mark(null);
+        const to = caretAt(e);
+        if (to) win.getSelection().setBaseAndExtent(drag.caret.node, drag.caret.offset, to.node, to.offset);
+      },
+      pointerup: e => {
+        block(e);
+        const on = drag && drag.on, sel = win.getSelection();
+        drag = null;
+        const p = on && sel.rangeCount ? passage(sel.getRangeAt(0)) : null;
+        if (!p) return; // a plain click: the click event picks the element
+        // The click that follows must not reach the page once pick mode is over.
+        win.addEventListener('click', block, true);
+        setTimeout(() => win.removeEventListener('click', block, true), 100);
+        const common = p.range.commonAncestorContainer;
+        picked(common.nodeType === 1 ? common : common.parentElement, p.quote);
+      },
+      mouseover: e => { if (!drag || !drag.on) mark(target(e)); },
       mouseout: e => { if (!e.relatedTarget) mark(null); },
       click: e => { block(e); const el = target(e); if (el) picked(el); },
       keydown: e => { if (e.key === 'Escape') { block(e); cancelPick(); } },
     };
-    for (const t of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'dblclick', 'auxclick', 'submit']) handlers[t] = block;
+    for (const t of ['mousedown', 'mouseup', 'dragstart', 'selectstart', 'dblclick', 'auxclick', 'submit']) handlers[t] = block;
     for (const [t, fn] of Object.entries(handlers)) win.addEventListener(t, fn, true);
     picking = {doc, win, style, handlers, mark, reopen: narrow() ? S.tab : null};
     if (picking.reopen) openPanel(null);
@@ -1340,6 +1444,7 @@
     picking = null;
     try {
       p.mark(null);
+      p.win.getSelection()?.removeAllRanges();
       for (const [t, fn] of Object.entries(p.handlers)) p.win.removeEventListener(t, fn, true);
       p.style.remove();
       p.doc.documentElement.removeAttribute('data-cairn-picking');
@@ -1354,11 +1459,16 @@
   }
   document.getElementById('pickCancel').addEventListener('click', cancelPick);
 
-  function picked(el) {
+  // picked ends pick mode on an element, or on some text in it (quote).
+  function picked(el, quote) {
     stopPick();
     let selector = cssPath(el);
     if (utf8Len(selector) > SELECTOR_MAX_BYTES) selector = ''; // the quote alone finds it
-    const quote = clip(textOf(el));
+    if (!quote) {
+      const r = el.ownerDocument.createRange();
+      r.selectNodeContents(el);
+      quote = passage(r)?.quote || clip(textOf(el));
+    }
     if (!selector && !quote) { fail('Nothing to point at there: pick an element with text'); return; }
     S.anchor = {versionId: S.current.id, anchor: {selector, quote, path: framePath() || 'index.html'}};
     if (S.tab === 'comments') rerenderChat(); else openPanel('comments');
@@ -1388,26 +1498,35 @@
       }
     }
     if (seq !== revealing) return;
-    if (el) { flash(el); return; }
+    if (el) {
+      // The whole element, or only some text in it?
+      const text = bareText(el), q = bare(an.quote || '');
+      const whole = !q || text === q || (Array.from(an.quote).length >= QUOTE_MAX - 1 && text.startsWith(q)); // clipped
+      flash(el, whole ? null : locate(el, an.quote));
+      return;
+    }
     const v = S.versions.find(x => x.id === c.versionId);
     toast(`This element is not on version #${S.current.seq}`, v && v.id !== S.current.id
       ? {action: {label: `View #${v.seq}`, fn: () => go(v === latest() ? null : v)}} : undefined);
   }
   let unflash = null;
-  function flash(el) {
+  function flash(el, range) {
     if (unflash) unflash();
-    const doc = el.ownerDocument;
+    const doc = el.ownerDocument, win = doc.defaultView;
+    const marks = range && win.Highlight && win.CSS.highlights; // else the element is outlined
     const style = doc.createElement('style');
     style.textContent = '@keyframes cairn-flash{0%,100%{outline:2px solid transparent; box-shadow:none}' +
       '15%,30%,55%,70%{outline:2px solid #C6F135; box-shadow:0 0 0 2px #0B0E13}42%{outline:2px solid transparent; box-shadow:none}}' +
-      '[data-cairn-flash]{outline-offset:2px!important; animation:cairn-flash 1.8s ease-in-out!important}';
+      '[data-cairn-flash]{outline-offset:2px!important; animation:cairn-flash 1.8s ease-in-out!important}' +
+      '::highlight(cairn-flash){background-color:#C6F135; color:#0B0E13}';
     (doc.head || doc.documentElement).append(style);
-    el.setAttribute('data-cairn-flash', '');
-    el.scrollIntoView({block: 'center', behavior: 'smooth'});
+    if (marks) marks.set('cairn-flash', new win.Highlight(range));
+    else el.setAttribute('data-cairn-flash', '');
+    (marks ? range.startContainer.parentElement : el).scrollIntoView({block: 'center', behavior: 'smooth'});
     const t = setTimeout(() => unflash(), 2000);
     unflash = () => {
       clearTimeout(t);
-      try { el.removeAttribute('data-cairn-flash'); style.remove(); } catch {}
+      try { if (marks) marks.delete('cairn-flash'); el.removeAttribute('data-cairn-flash'); style.remove(); } catch {}
       unflash = null;
     };
   }

@@ -142,7 +142,8 @@ cairn comments list <id> --all      # resolved ones too
 ```
 
 A thread about one element of the page shows an `element:` line: its text
-in quotes, its CSS selector and the page. Find it in the source by that text
+in quotes (or only the text the reviewer selected in it), its CSS selector and
+the page. Find it in the source by that text
 first (the selector is a DOM path, brittle across rebuilds).
 
 After publishing the change, answer each thread you handled and resolve it,
