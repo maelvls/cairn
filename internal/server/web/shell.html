@@ -1251,6 +1251,7 @@
   const textOf = el => squash(el.textContent) ||
     squash(el.getAttribute('alt') || el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('placeholder'));
   const clip = s => Array.from(s).slice(0, QUOTE_MAX).join('').trim(); // code points, like the server
+  const isClipped = quote => Array.from(quote).length >= QUOTE_MAX - 1;
   const samePage = (a, b) => (a || 'index.html') === (b || 'index.html');
   let picking = null;
 
@@ -1321,29 +1322,47 @@
     tight.setEnd(last.n, last.at);
     return {quote: clip(squash(text)), range: tight};
   }
+  // splits tells whether a position in a text is inside a word or a number
+  // ("2|50", "1 |250").
+  const splits = (s, i) => {
+    const before = s.slice(Math.max(0, i - 2), i), after = s.slice(i, i + 4);
+    return (/[\p{L}\p{N}]$/u.test(before) && /^[\p{L}\p{N}]/u.test(after)) || (/\d\s$/.test(before) && /^\d{3}(?!\d)/.test(after));
+  };
   // locate is the range of the quote in an element, null when it is not there.
-  function locate(el, quote) {
-    const q = bare(quote), nodes = textNodes(el).filter(n => n.nodeType === 3);
-    const at = q ? bare(nodes.map(n => n.data).join('')).indexOf(q) : -1;
-    if (at < 0) return null;
-    const range = el.ownerDocument.createRange();
-    let seen = 0;
-    for (const n of nodes) {
+  // With words, an occurrence that cuts a word or a number does not count.
+  function locate(el, quote, words) {
+    const q = bare(quote), chars = []; // the text without whitespace: [node, offset]
+    if (!q) return null;
+    let text = '';
+    for (const n of textNodes(el)) {
+      if (n.nodeType !== 3) continue;
       for (let i = 0; i < n.data.length; i++) {
         if (/\s/.test(n.data[i])) continue;
-        if (seen === at) range.setStart(n, i);
-        if (++seen === at + q.length) { range.setEnd(n, i + 1); return range; }
+        chars.push([n, i]);
+        text += n.data[i];
       }
+    }
+    for (let at = text.indexOf(q); at >= 0; at = text.indexOf(q, at + 1)) {
+      const [a, from] = chars[at], [b, to] = chars[at + q.length - 1];
+      if (words && (splits(a.data, from) || splits(b.data, to + 1))) continue;
+      const range = el.ownerDocument.createRange();
+      range.setStart(a, from);
+      range.setEnd(b, to + 1);
+      return range;
     }
     return null;
   }
-  function findAnchored(doc, an) {
+  // same: the page is the version the thread is about, so the selector is right.
+  function findAnchored(doc, an, same) {
     let el = null;
     if (an.selector) try { el = doc.querySelector(an.selector); } catch {}
     const q = bare(an.quote || '');
-    if (!q || (el && bareText(el).includes(q))) return el;
+    if (!q) return el;
+    const text = el ? bareText(el) : '', has = text.includes(q);
+    if (has && (same || text.startsWith(q) && isClipped(an.quote) || text === q || locate(el, an.quote, true))) return el;
     // The page changed under the selector: the smallest (then deepest)
-    // element whose text has the quote. Only subtrees whose text contains the
+    // element whose text has the quote, not cut out of a longer word or number
+    // ("50 €" in another "250 €"). Only subtrees whose text contains the
     // quote can hold it, so the walk descends into those only.
     let best = null, len = Infinity;
     const walk = e => {
@@ -1351,12 +1370,14 @@
         if (/^(script|style|template|noscript)$/.test(child.localName)) continue;
         const t = bareText(child);
         if (!t.includes(q)) continue;
-        if (t.length <= len) { best = child; len = t.length; }
+        if (t.length <= len && (t === q || isClipped(an.quote) || locate(child, an.quote, true))) { best = child; len = t.length; }
         walk(child);
       }
     };
     walk(doc.body);
-    return best || el;
+    // "50 €" is also in "250 €": the element that is exactly the quote wins,
+    // else the selector does.
+    return best && (!has || len === q.length) ? best : el;
   }
 
   function startPick() {
@@ -1383,12 +1404,29 @@
     // browser, which would drag links and images instead. Touch only taps.
     let drag = null; // {x, y, caret, on}
     const caretAt = e => {
+      let node, offset;
       if (doc.caretPositionFromPoint) {
         const p = doc.caretPositionFromPoint(e.clientX, e.clientY);
-        return p && p.offsetNode && {node: p.offsetNode, offset: p.offset};
+        if (p) ({offsetNode: node, offset} = p);
+      } else {
+        const r = doc.caretRangeFromPoint?.(e.clientX, e.clientY);
+        if (r) ({startContainer: node, startOffset: offset} = r);
       }
-      const r = doc.caretRangeFromPoint?.(e.clientX, e.clientY);
-      return r && {node: r.startContainer, offset: r.startOffset};
+      // In a form field the offset counts characters of its value, which no
+      // selection of the page can hold: the caret goes before the field.
+      if (node && /^(input|textarea)$/.test(node.localName) && node.parentNode) {
+        offset = [...node.parentNode.childNodes].indexOf(node);
+        node = node.parentNode;
+      }
+      return node ? {node, offset} : null;
+    };
+    // The click that ends a press must not reach the page once pick mode is over.
+    const swallowClick = () => {
+      win.addEventListener('click', block, true);
+      const done = () => setTimeout(() => win.removeEventListener('click', block, true), 100);
+      if (!drag) { done(); return; }
+      // Still pressed: until the release, or the next press if it was not seen.
+      for (const t of ['pointerup', 'pointerdown']) win.addEventListener(t, done, {capture: true, once: true});
     };
     const handlers = {
       pointerdown: e => {
@@ -1400,6 +1438,7 @@
         block(e);
         if (!(e.buttons & 1)) { drag = null; return; } // released where we could not see it
         if (!drag.caret || (!drag.on && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5)) return;
+        if (!drag.on) win.getSelection().removeAllRanges(); // one made before pick mode
         drag.on = true;
         mark(null);
         const to = caretAt(e);
@@ -1411,9 +1450,7 @@
         drag = null;
         const p = on && sel.rangeCount ? passage(sel.getRangeAt(0)) : null;
         if (!p) return; // a plain click: the click event picks the element
-        // The click that follows must not reach the page once pick mode is over.
-        win.addEventListener('click', block, true);
-        setTimeout(() => win.removeEventListener('click', block, true), 100);
+        swallowClick();
         const common = p.range.commonAncestorContainer;
         picked(common.nodeType === 1 ? common : common.parentElement, p.quote);
       },
@@ -1424,7 +1461,7 @@
     };
     for (const t of ['mousedown', 'mouseup', 'dragstart', 'selectstart', 'dblclick', 'auxclick', 'submit']) handlers[t] = block;
     for (const [t, fn] of Object.entries(handlers)) win.addEventListener(t, fn, true);
-    picking = {doc, win, style, handlers, mark, reopen: narrow() ? S.tab : null};
+    picking = {doc, win, style, handlers, mark, release: () => { if (drag) swallowClick(); }, reopen: narrow() ? S.tab : null};
     if (picking.reopen) openPanel(null);
     frameBox.classList.add('picking');
     pickButton(true);
@@ -1444,6 +1481,7 @@
     picking = null;
     try {
       p.mark(null);
+      p.release(); // Esc in the middle of a drag
       p.win.getSelection()?.removeAllRanges();
       for (const [t, fn] of Object.entries(p.handlers)) p.win.removeEventListener(t, fn, true);
       p.style.remove();
@@ -1482,7 +1520,7 @@
     const an = c.anchor, seq = ++revealing;
     if (narrow()) openPanel(null);
     let doc = frameDoc(), el = null;
-    if (doc && (!an.path || samePage(an.path, framePath()))) el = findAnchored(doc, an);
+    if (doc && (!an.path || samePage(an.path, framePath()))) el = findAnchored(doc, an, c.versionId === S.current.id);
     else if (an.path && !an.path.split('/').some(s => s === '..' || s === '.')) {
       // Another page of the version: load it, then give its scripts a
       // moment to render.
@@ -1494,20 +1532,37 @@
       for (let i = 0; i < 12 && !el; i++) {
         if (i) await new Promise(r => setTimeout(r, 150));
         if (seq !== revealing) return;
-        if ((doc = frameDoc())) el = findAnchored(doc, an);
+        if ((doc = frameDoc())) el = findAnchored(doc, an, c.versionId === S.current.id);
       }
     }
     if (seq !== revealing) return;
     if (el) {
       // The whole element, or only some text in it?
       const text = bareText(el), q = bare(an.quote || '');
-      const whole = !q || text === q || (Array.from(an.quote).length >= QUOTE_MAX - 1 && text.startsWith(q)); // clipped
-      flash(el, whole ? null : locate(el, an.quote));
+      const whole = !q || text === q || (isClipped(an.quote) && text.startsWith(q));
+      flash(el, whole ? null : locate(el, an.quote, true) || locate(el, an.quote));
       return;
     }
     const v = S.versions.find(x => x.id === c.versionId);
     toast(`This element is not on version #${S.current.seq}`, v && v.id !== S.current.id
       ? {action: {label: `View #${v.seq}`, fn: () => go(v === latest() ? null : v)}} : undefined);
+  }
+  // showRange scrolls to some text. scrollIntoView takes elements only, and the
+  // middle of a tall one (a long <pre>) can be far from the text.
+  function showRange(range) {
+    const el = range.startContainer.parentElement, doc = el.ownerDocument, win = doc.defaultView;
+    const scrolls = el.clientHeight > 0 && el.scrollHeight > el.clientHeight + 1;
+    if (!scrolls && el.getBoundingClientRect().height <= win.innerHeight / 2) {
+      el.scrollIntoView({block: 'center', behavior: 'smooth'});
+      return;
+    }
+    el.scrollIntoView({block: 'center', behavior: 'instant'});
+    for (let e = el; e; e = e.parentElement) {
+      const root = e === doc.scrollingElement;
+      if (!root && !/auto|scroll/.test(win.getComputedStyle(e).overflowY)) continue;
+      const r = range.getBoundingClientRect(), box = root ? {top: 0, height: win.innerHeight} : e.getBoundingClientRect();
+      e.scrollBy({top: r.top + Math.min(r.height, box.height) / 2 - box.top - box.height / 2, behavior: 'instant'});
+    }
   }
   let unflash = null;
   function flash(el, range) {
@@ -1522,7 +1577,7 @@
     (doc.head || doc.documentElement).append(style);
     if (marks) marks.set('cairn-flash', new win.Highlight(range));
     else el.setAttribute('data-cairn-flash', '');
-    (marks ? range.startContainer.parentElement : el).scrollIntoView({block: 'center', behavior: 'smooth'});
+    if (marks) showRange(range); else el.scrollIntoView({block: 'center', behavior: 'smooth'});
     const t = setTimeout(() => unflash(), 2000);
     unflash = () => {
       clearTimeout(t);
