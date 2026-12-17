@@ -139,7 +139,7 @@ func (s *Store) ArtifactSummaries(userID string) ([]*ArtifactSummary, error) {
 			(SELECT COUNT(*) FROM versions v WHERE v.artifact_id = a.id),
 			(SELECT COUNT(*) FROM comments c WHERE c.artifact_id = a.id AND c.parent_id IS NULL AND c.resolved_at IS NULL),
 			EXISTS (SELECT 1 FROM pins p WHERE p.artifact_id = a.id AND p.user_id = ?),
-			l.id, l.name, l.changelog, l.seq, l.created_at, l.updated_at, l.created_by
+			l.id, l.name, l.changelog, l.seq, l.content_dir, l.created_at, l.updated_at, l.created_by
 		FROM artifacts a
 		LEFT JOIN versions l ON l.artifact_id = a.id AND l.seq = (SELECT MAX(seq) FROM versions WHERE artifact_id = a.id)
 		ORDER BY a.updated_at DESC, a.created_at DESC`, userID)
@@ -151,16 +151,16 @@ func (s *Store) ArtifactSummaries(userID string) ([]*ArtifactSummary, error) {
 	for rows.Next() {
 		a := &Artifact{}
 		sum := &ArtifactSummary{Artifact: a}
-		var lid, lname, lchangelog, lcreated, lupdated, lby *string
+		var lid, lname, lchangelog, ldir, lcreated, lupdated, lby *string
 		var lseq *int
 		if err := rows.Scan(&a.ID, &a.Name, &a.Description, &a.Public, &a.CreatedAt, &a.UpdatedAt, &a.CreatedBy, &a.Slug,
 			&sum.VersionCount, &sum.OpenComments, &sum.Pinned,
-			&lid, &lname, &lchangelog, &lseq, &lcreated, &lupdated, &lby); err != nil {
+			&lid, &lname, &lchangelog, &lseq, &ldir, &lcreated, &lupdated, &lby); err != nil {
 			return nil, err
 		}
 		if lid != nil {
 			sum.LatestVersion = &Version{ID: *lid, ArtifactID: a.ID, Name: *lname, Changelog: *lchangelog,
-				Seq: *lseq, CreatedAt: *lcreated, UpdatedAt: *lupdated, CreatedBy: *lby}
+				Seq: *lseq, ContentDir: *ldir, CreatedAt: *lcreated, UpdatedAt: *lupdated, CreatedBy: *lby}
 		}
 		out = append(out, sum)
 	}
@@ -249,6 +249,34 @@ func (s *Store) ListResources(artifactID string) ([]*Resource, error) {
 			return nil, err
 		}
 		out = append(out, &r)
+	}
+	return out, rows.Err()
+}
+
+// ResourceValues returns every artifact's resource values, by artifact id.
+func (s *Store) ResourceValues() (map[string][]string, error) {
+	return s.textsByArtifact(`SELECT artifact_id, value FROM artifact_resources`)
+}
+
+// AllSlugs returns every artifact's slugs, current and earlier, by artifact id.
+func (s *Store) AllSlugs() (map[string][]string, error) {
+	return s.textsByArtifact(`SELECT artifact_id, slug FROM artifact_slugs`)
+}
+
+// textsByArtifact groups the rows of a (artifact id, text) query.
+func (s *Store) textsByArtifact(query string) (map[string][]string, error) {
+	rows, err := s.db.Query(query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var id, text string
+		if err := rows.Scan(&id, &text); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], text)
 	}
 	return out, rows.Err()
 }

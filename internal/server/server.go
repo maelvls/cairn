@@ -154,6 +154,8 @@ type Server struct {
 	tmpl     *template.Template
 	tmplOnce sync.Once
 
+	search *searchIndex // text of the artifacts (handlers_search.go)
+
 	// oldCairnJS caches bundlesOldCairnJS by content dir (immutable).
 	oldCairnJS sync.Map
 }
@@ -201,6 +203,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s.gateway = gateway
 	s.bus = NewEventBus()
+	s.search = newSearchIndex()
 	s.presence = newPresence()
 	s.webhooks = newWebhookDeliverer(s)
 	s.eventsHeartbeat = mcpEventsHeartbeat
@@ -211,6 +214,7 @@ func New(cfg Config) (*Server, error) {
 	// via says who wrote (handlers_db.go puts it in the context): the
 	// browser, or an agent with the CLI or over MCP.
 	s.dbs.SetWriteHook(func(ctx context.Context, artifactID, versionID string) {
+		s.search.dataChanged(versionID)
 		via, _ := ctx.Value(viaCtxKey).(string)
 		data, _ := json.Marshal(map[string]string{
 			"artifactId": artifactID,
@@ -293,6 +297,11 @@ func (s *Server) Run(ctx context.Context) error {
 		s.log.Info("cairn listening", "addr", s.cfg.Addr, "data", s.cfg.DataDir, "localUser", s.cfg.LocalUser)
 		errCh <- srv.ListenAndServe()
 	}()
+	warmed := make(chan struct{})
+	go func() {
+		defer close(warmed)
+		s.warmSearch(ctx)
+	}()
 	select {
 	case err := <-errCh:
 		return err
@@ -307,6 +316,7 @@ func (s *Server) Run(ctx context.Context) error {
 		// (within notifyTimeout).
 		s.notifyWG.Wait()
 	}
+	<-warmed // it stops with ctx
 	s.webhooks.stop()
 	s.dbs.Close()
 	s.store.Close()

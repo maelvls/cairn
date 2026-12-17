@@ -53,6 +53,12 @@ node internal/server/web/ui_diff_test.mjs   # ui.diffLines/ui.hunks (viewer sour
   MIT, unmodified npm `dist/` file; provenance in `web.go`), `cairn.js` (client
   lib; falls back to sql.js-in-browser with user `{id: 0, name: "Debug"}`
   when not served by Cairn).
+- `internal/search/` + `internal/server/handlers_search.go` — the gallery's
+  search (`GET /api/search`, MCP `search_artifacts`): in memory, no table to
+  keep in sync. `search` extracts text (HTML, string literals of scripts) and
+  ranks; the server caches the latest version's text by content dir
+  (immutable) and its database's text until the versiondb write hook fires.
+  Titles and comments are read at each search.
 - `internal/server/handlers_thumbnails.go` — thumbnail upload/serving and the
   freshness rule used by the artifact list.
 - `internal/server/handlers_comments.go` — comment threads (flat: replies

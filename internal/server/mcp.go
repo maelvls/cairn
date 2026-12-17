@@ -504,6 +504,51 @@ var mcpTools = []mcpTool{
 		},
 	},
 	{
+		name: "search_artifacts",
+		description: "Find artifacts by what they are about, best match first: searches titles, descriptions, the text of the page, " +
+			"its shared database, stored file names and comments (latest version). Ignores accents and small typos. " +
+			"Use it rather than list_artifacts to find one. match quotes the passage found, when it is not in the title or description; " +
+			"partial means that no artifact has every word of the query.",
+		schema: object([]string{"query"}, map[string]any{
+			"query": str("Words to look for, or a link to an artifact."),
+			"limit": map[string]any{"type": "integer", "description": "How many artifacts to return. Defaults to 10."},
+		}),
+		readOnly: true,
+		call: func(s *Server, r *http.Request, raw json.RawMessage) (any, error) {
+			args, err := decodeArgs[struct {
+				Query string `json:"query"`
+				Limit int    `json:"limit"`
+			}](raw)
+			if err != nil {
+				return nil, err
+			}
+			if args.Limit <= 0 {
+				args.Limit = 10
+			}
+			var found searchResponse
+			if err := s.mcpJSON(r, "GET", fmt.Sprintf("/api/search?limit=%d&q=%s", args.Limit, url.QueryEscape(args.Query)), nil, &found); err != nil {
+				return nil, err
+			}
+			out := make([]map[string]any, 0, len(found.Results))
+			for _, res := range found.Results {
+				var a store.Artifact
+				if err := s.mcpJSON(r, "GET", "/api/artifacts/"+res.ID, nil, &a); err != nil {
+					continue // deleted meanwhile
+				}
+				hit := map[string]any{"artifact": a, "url": s.mcpURL(a.ID, ""), "viewer_url": s.mcpViewerURL(a.ID)}
+				if res.Match != nil {
+					var text strings.Builder
+					for _, p := range res.Match.Parts {
+						text.WriteString(p.Text)
+					}
+					hit["match"] = map[string]string{"where": res.Match.Where, "text": text.String()}
+				}
+				out = append(out, hit)
+			}
+			return map[string]any{"partial": found.Partial, "artifacts": out}, nil
+		},
+	},
+	{
 		name:        "get_artifact",
 		description: "Show an artifact: metadata, resources, versions (newest first) and page URL.",
 		schema:      object([]string{"artifact"}, map[string]any{"artifact": artifactProp}),

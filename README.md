@@ -146,10 +146,19 @@ a release the `latest` link shows the new version's (fresh) data.
 ### Gallery and viewer
 
 The **gallery** (`/`) shows every artifact as a card with a preview of its
-latest version, most recently updated first: search (`/`), filters (pinned,
+latest version, most recently updated first: search (`/`, see below), filters (pinned,
 mine, public, private, open comments), sort, grid or list. Each user pins
 their own artifacts to the top. Drop an `.html` page or a `.zip` on the page
 (or use "New artifact") to publish one without the CLI.
+
+The **search** ranks the artifacts, best first, on their titles, descriptions
+and addresses, and on what is inside: the text of the latest version's pages
+(scripts included), its database, the names of its files, and the comments.
+A result found inside quotes the passage. Accents, plurals and small typos
+don't matter, `Enter` opens the first result, and a pasted link finds its
+artifact. The text inside PDFs and images is not searched, and only the last
+2000 rows of a table and the first 8 MB of a file are. Agents have the same
+search (MCP `search_artifacts`, `GET /api/search?q=`).
 
 Previews are **captured thumbnails**: when a signed-in user opens a version
 that has none, the viewer renders the page as a 1280×800 desktop viewport in
@@ -484,6 +493,7 @@ are logged and answer 401/403 with the reason. The token opens `/mcp` only.
 
 | Tool | |
 |------|-|
+| `search_artifacts` | find artifacts by title, page text, data, file names and comments |
 | `list_artifacts`, `get_artifact` | artifacts, versions, page URLs |
 | `publish` | create an artifact from inline files (text or base64), add a version, or overwrite one (`replace_version`) |
 | `update_artifact`, `delete_artifact` | rename, describe, public/private; delete |

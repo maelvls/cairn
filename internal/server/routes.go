@@ -56,6 +56,7 @@ func (s *Server) routes() {
 	// The {id} segment accepts an artifact id or a resource reference
 	// (resolved by withArtifact/publicAware; ambiguous references are a 409).
 	mux.HandleFunc("GET /api/artifacts", s.requireAuth(s.handleListArtifacts))
+	mux.HandleFunc("GET /api/search", s.requireAuth(s.handleSearch))
 	mux.HandleFunc("POST /api/artifacts", s.requireAuth(s.handleCreateArtifact))
 	mux.HandleFunc("GET /api/artifacts/{id}", s.publicAware(s.handleGetArtifact))
 	mux.HandleFunc("PATCH /api/artifacts/{id}", s.requireAuth(s.withArtifact(s.handleUpdateArtifact)))
