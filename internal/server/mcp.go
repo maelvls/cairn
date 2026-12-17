@@ -864,7 +864,7 @@ var mcpTools = []mcpTool{
 		name: "list_comments",
 		description: "List the comment threads people left on an artifact (feedback to act on), oldest first. " +
 			"Each thread is a root comment with its replies; versionId is the version the author was looking at. " +
-			"A thread about one element of the page has an anchor: quote (the element's text), selector (CSS path) and path (the page in the version).",
+			"A thread about one element of the page has an anchor: quote (the element's text, or only the text the reviewer selected in it), selector (CSS path) and path (the page in the version).",
 		schema: object([]string{"artifact"}, map[string]any{
 			"artifact": artifactProp,
 			"status":   map[string]any{"type": "string", "enum": []string{"open", "resolved", "all"}, "description": "Defaults to open."},

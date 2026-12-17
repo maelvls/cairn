@@ -166,9 +166,10 @@ picker, copy link, full screen) and a side panel:
   replace files, delete), publish a new version by dropping a file.
 - **Comments** (`c`): threads on the artifact for signed-in users, each
   remembering the version it was written on; replies, resolve, reopen.
-  "Comment on an element" picks an element of the page (hover outlines it,
-  `Esc` cancels): the thread quotes it, and clicking the quote scrolls to it
-  and flashes it (found by CSS path, else by its text). Agents read and
+  "Point at an element" (`e`) picks an element of the page (hover outlines
+  it, `Esc` cancels), or any text you select by dragging, like one price or
+  one row of a table: the thread quotes it, and clicking the quote scrolls to
+  it and flashes it (found by CSS path, else by its text). Agents read and
   answer them (MCP `list_comments`/`add_comment`,
   `cairn comments`), and their comments are marked as such. New comments
   can push a notification to your phone over [ntfy](https://ntfy.sh): click
