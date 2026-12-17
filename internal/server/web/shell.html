@@ -1244,14 +1244,16 @@
   // injected into the artifact's document (a style element, data-cairn-*
   // attributes, capture listeners, the selection) is removed after.
   // The server's limits, counted its way: code points, UTF-8 bytes.
-  const QUOTE_MAX = 300, SELECTOR_MAX_BYTES = 2000;
+  // Selected text is cut a little shorter than an element's, to tell them apart.
+  const QUOTE_MAX = 300, SELECTED_MAX = 298, SELECTOR_MAX_BYTES = 2000;
   const utf8Len = s => new TextEncoder().encode(s).length;
   const narrow = () => matchMedia('(max-width:900px)').matches; // the panel covers the frame
   const squash = s => (s || '').replace(/\s+/g, ' ').trim();
   const textOf = el => squash(el.textContent) ||
     squash(el.getAttribute('alt') || el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('placeholder'));
-  const clip = s => Array.from(s).slice(0, QUOTE_MAX).join('').trim(); // code points, like the server
-  const isClipped = quote => Array.from(quote).length >= QUOTE_MAX - 1;
+  const clip = (s, max = QUOTE_MAX) => Array.from(s).slice(0, max).join('').trim(); // code points, like the server
+  const isClipped = quote => Array.from(quote).length >= QUOTE_MAX - 1; // the start of an element's text
+  const maybeCut = quote => Array.from(quote).length >= SELECTED_MAX - 1; // may end inside a word
   const samePage = (a, b) => (a || 'index.html') === (b || 'index.html');
   let picking = null;
 
@@ -1278,11 +1280,20 @@
   }
   // The text of a page, read node by node: script and style are not text, and
   // <br> separates words. Quotes are compared without whitespace, which moves
-  // with the markup.
+  // with the markup. Hidden text only counts with all.
   const bare = s => s.replace(/\s+/g, '');
-  function textNodes(root) {
+  function textNodes(root, all) {
+    const win = root.ownerDocument.defaultView, shown = new Map();
+    const visible = e => {
+      if (!shown.has(e)) {
+        let box = e; // display:contents has no box of its own
+        while (box.parentElement && win.getComputedStyle(box).display === 'contents') box = box.parentElement;
+        shown.set(e, win.getComputedStyle(e).visibility === 'visible' && (box.checkVisibility ? box.checkVisibility() : box.getClientRects().length > 0));
+      }
+      return shown.get(e);
+    };
     const w = root.ownerDocument.createTreeWalker(root, 5 /* elements, text */, n => {
-      if (n.nodeType === 3) return 1; // accept
+      if (n.nodeType === 3) return all || (visible(n.parentElement) && !n.parentElement.matches('details:not([open])')) ? 1 : 2; // accept, reject
       if (/^(script|style|template|noscript)$/.test(n.localName)) return 2; // reject the subtree
       return n.localName === 'br' ? 1 : 3; // skip, but visit the children
     });
@@ -1290,11 +1301,11 @@
     while (w.nextNode()) nodes.push(w.currentNode);
     return nodes;
   }
-  const bareText = el => bare(textNodes(el).map(n => n.data || '').join('')) || bare(textOf(el));
+  const bareText = (el, all) => bare(textNodes(el, all).map(n => n.data || '').join('')) || bare(textOf(el));
   // passage reads the text a range covers: {quote, range}, the range shrunk to
   // the text itself, or null without any. Blocks and table cells are separated
   // by a space, as they look on the page.
-  function passage(range) {
+  function passage(range, max) {
     const win = range.startContainer.ownerDocument.defaultView;
     const blockOf = n => {
       let e = n.parentElement;
@@ -1320,7 +1331,7 @@
     const tight = range.cloneRange();
     tight.setStart(first.n, first.at);
     tight.setEnd(last.n, last.at);
-    return {quote: clip(squash(text)), range: tight};
+    return {quote: clip(squash(text), max), range: tight};
   }
   // splits tells whether a position in a text is inside a word or a number
   // ("2|50", "1 |250").
@@ -1330,11 +1341,11 @@
   };
   // locate is the range of the quote in an element, null when it is not there.
   // With words, an occurrence that cuts a word or a number does not count.
-  function locate(el, quote, words) {
+  function locate(el, quote, words, all) {
     const q = bare(quote), chars = []; // the text without whitespace: [node, offset]
     if (!q) return null;
     let text = '';
-    for (const n of textNodes(el)) {
+    for (const n of textNodes(el, all)) {
       if (n.nodeType !== 3) continue;
       for (let i = 0; i < n.data.length; i++) {
         if (/\s/.test(n.data[i])) continue;
@@ -1353,13 +1364,18 @@
     return null;
   }
   // same: the page is the version the thread is about, so the selector is right.
+  // Text that the page hides now (a closed tab) is looked at last.
   function findAnchored(doc, an, same) {
+    const q = bare(an.quote || ''), el = findIn(doc, an, same, false);
+    return !q || (el && bareText(el).includes(q)) ? el : findIn(doc, an, same, true);
+  }
+  function findIn(doc, an, same, all) {
     let el = null;
     if (an.selector) try { el = doc.querySelector(an.selector); } catch {}
     const q = bare(an.quote || '');
     if (!q) return el;
-    const text = el ? bareText(el) : '', has = text.includes(q);
-    if (has && (same || text.startsWith(q) && isClipped(an.quote) || text === q || locate(el, an.quote, true))) return el;
+    const text = el ? bareText(el, all) : '', has = text.includes(q);
+    if (has && (same || maybeCut(an.quote) || text === q || locate(el, an.quote, true, all))) return el;
     // The page changed under the selector: the smallest (then deepest)
     // element whose text has the quote, not cut out of a longer word or number
     // ("50 €" in another "250 €"). Only subtrees whose text contains the
@@ -1368,9 +1384,9 @@
     const walk = e => {
       for (const child of e.children) {
         if (/^(script|style|template|noscript)$/.test(child.localName)) continue;
-        const t = bareText(child);
+        const t = bareText(child, all);
         if (!t.includes(q)) continue;
-        if (t.length <= len && (t === q || isClipped(an.quote) || locate(child, an.quote, true))) { best = child; len = t.length; }
+        if (t.length <= len && (t === q || maybeCut(an.quote) || locate(child, an.quote, true, all))) { best = child; len = t.length; }
         walk(child);
       }
     };
@@ -1448,7 +1464,7 @@
         block(e);
         const on = drag && drag.on, sel = win.getSelection();
         drag = null;
-        const p = on && sel.rangeCount ? passage(sel.getRangeAt(0)) : null;
+        const p = on && sel.rangeCount ? passage(sel.getRangeAt(0), SELECTED_MAX) : null;
         if (!p) return; // a plain click: the click event picks the element
         swallowClick();
         const common = p.range.commonAncestorContainer;
@@ -1538,9 +1554,9 @@
     if (seq !== revealing) return;
     if (el) {
       // The whole element, or only some text in it?
-      const text = bareText(el), q = bare(an.quote || '');
+      const q = bare(an.quote || ''), all = !bareText(el).includes(q), text = bareText(el, all);
       const whole = !q || text === q || (isClipped(an.quote) && text.startsWith(q));
-      flash(el, whole ? null : locate(el, an.quote, true) || locate(el, an.quote));
+      flash(el, whole ? null : locate(el, an.quote, true, all) || locate(el, an.quote, false, all));
       return;
     }
     const v = S.versions.find(x => x.id === c.versionId);
