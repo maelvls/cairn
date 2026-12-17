@@ -123,6 +123,12 @@ func (s *Store) ListComments(artifactID, status string) ([]*Comment, error) {
 	return out, rows.Err()
 }
 
+// CommentBodies returns the text of every comment by artifact id, oldest
+// first, for the search.
+func (s *Store) CommentBodies() (map[string][]string, error) {
+	return s.textsByArtifact(`SELECT artifact_id, body FROM comments ORDER BY created_at, rowid`)
+}
+
 func (s *Store) UpdateCommentBody(artifactID, id, body string) error {
 	return s.exec1(`UPDATE comments SET body = ?, updated_at = ? WHERE id = ? AND artifact_id = ?`, body, now(), id, artifactID)
 }

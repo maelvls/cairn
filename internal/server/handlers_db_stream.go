@@ -111,12 +111,13 @@ func (s *Server) handleDBStream(w http.ResponseWriter, r *http.Request) {
 		}
 		return s.emitDBResult(w, flusher, name, aid, vid, res)
 	}
+	// Subscribe first: a write that lands right after the initial query must
+	// not be missed.
+	ch, cancel := s.bus.Subscribe(artifactTopic(aid))
+	defer cancel()
 	if !runAndEmit("db.init") {
 		return
 	}
-
-	ch, cancel := s.bus.Subscribe(artifactTopic(aid))
-	defer cancel()
 
 	lastSeen := uint64(0)
 	if hv := r.Header.Get("Last-Event-ID"); hv != "" {
